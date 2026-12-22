@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -21,5 +22,9 @@ func init() {
 }
 
 func Execute() error {
+	// The completion scripts read candidates from stdout.
+	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "__complete") {
+		rootCmd.SetOut(os.Stdout)
+	}
 	return rootCmd.Execute()
 }
