@@ -23,14 +23,17 @@ const (
 )
 
 // OnePassword reads secrets through the op CLI. Every op call is a slow round
-// trip, so the item listing (titles and IDs, never secrets) is cached on disk.
+// trip, so the item titles (never secrets) are cached on disk.
 type OnePassword struct {
 	Vault string
 	Field string
 
 	mu sync.Mutex
-	// ids maps item titles to IDs. Titles used by several items are left out.
-	ids map[string]string
+	// ids maps item titles to IDs, as listed by this process at listedAt.
+	// IDs must not be cached on disk: once an item is renamed or archived and
+	// another one takes over its title, the old ID still yields the old secret.
+	ids      map[string]string
+	listedAt time.Time
 	// authorized is set once an op call has succeeded in this process.
 	authorized bool
 }
@@ -56,11 +59,8 @@ func (op *OnePassword) ListItems() ([]string, error) {
 }
 
 func (op *OnePassword) CachedItems() (titles []string, fresh, ok bool) {
-	items, age, ok := op.readCache()
-	if !ok {
-		return nil, false, false
-	}
-	return op.remember(items), age <= listFreshTTL, true
+	titles, age, ok := op.readCache()
+	return titles, ok && age <= listFreshTTL, ok
 }
 
 func (op *OnePassword) Refresh() ([]string, error) {
@@ -74,8 +74,9 @@ func (op *OnePassword) Refresh() ([]string, error) {
 		return nil, fmt.Errorf("failed to parse op output: %w", err)
 	}
 
-	op.writeCache(items) // best effort
-	return op.remember(items), nil
+	titles := op.remember(items)
+	op.writeCache(titles) // best effort
+	return titles, nil
 }
 
 // GetSecrets fetches secrets in parallel. Until op has succeeded once in this
@@ -114,8 +115,8 @@ func (op *OnePassword) GetSecrets(titles []string) ([]string, error) {
 func (op *OnePassword) getSecret(title string) (string, error) {
 	id := op.itemID(title)
 	secret, err := op.fetch(id)
-	if err != nil && id != title && strings.Contains(err.Error(), "isn't an item") {
-		// The cached ID is outdated, e.g. the item was recreated or moved.
+	if errors.Is(err, ErrNotFound) && id != title {
+		// The item was recreated or moved since it was listed.
 		secret, err = op.fetch(title)
 	}
 	if err != nil {
@@ -130,6 +131,9 @@ func (op *OnePassword) fetch(item string) (string, error) {
 	// JSON, because the plain output CSV-quotes values with special characters.
 	out, err := op.run("item", "get", item, "--fields", op.Field, "--reveal", "--format=json")
 	if err != nil {
+		if strings.Contains(err.Error(), "isn't an item") {
+			return "", fmt.Errorf("%w: %w", ErrNotFound, err)
+		}
 		return "", fmt.Errorf("op item get failed: %w", err)
 	}
 	return parseFields(out)
@@ -185,12 +189,12 @@ func (op *OnePassword) isAuthorized() bool {
 	return op.authorized
 }
 
-// itemID returns the ID for a title, or the title itself if the ID is unknown
-// or ambiguous, in which case op reports the ambiguity.
+// itemID returns the ID for a title, or the title itself if the ID is unknown,
+// no longer recent, or ambiguous, in which case op reports the ambiguity.
 func (op *OnePassword) itemID(title string) string {
 	op.mu.Lock()
 	defer op.mu.Unlock()
-	if id := op.ids[title]; id != "" {
+	if id := op.ids[title]; id != "" && time.Since(op.listedAt) <= listFreshTTL {
 		return id
 	}
 	return title
@@ -211,6 +215,7 @@ func (op *OnePassword) remember(items []opItem) []string {
 
 	op.mu.Lock()
 	op.ids = ids
+	op.listedAt = time.Now()
 	op.mu.Unlock()
 	return titles
 }
@@ -231,7 +236,7 @@ func (op *OnePassword) cachePath() string {
 	return filepath.Join(dir, "export-key", "items-"+name+".json")
 }
 
-func (op *OnePassword) readCache() (items []opItem, age time.Duration, ok bool) {
+func (op *OnePassword) readCache() (titles []string, age time.Duration, ok bool) {
 	path := op.cachePath()
 	info, err := os.Stat(path)
 	if err != nil {
@@ -246,19 +251,19 @@ func (op *OnePassword) readCache() (items []opItem, age time.Duration, ok bool) 
 	if err != nil {
 		return nil, 0, false
 	}
-	if err := json.Unmarshal(data, &items); err != nil {
+	if err := json.Unmarshal(data, &titles); err != nil {
 		return nil, 0, false
 	}
-	return items, age, true
+	return titles, age, true
 }
 
 // writeCache replaces the cache atomically, as other instances may read it.
-func (op *OnePassword) writeCache(items []opItem) {
+func (op *OnePassword) writeCache(titles []string) {
 	path := op.cachePath()
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return
 	}
-	data, err := json.Marshal(items)
+	data, err := json.Marshal(titles)
 	if err != nil {
 		return
 	}

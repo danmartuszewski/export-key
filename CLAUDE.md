@@ -53,7 +53,7 @@ This is the most important invariant: `select.go` prints `export VAR='value'` to
 
 ### Backend interface
 
-`backend.Backend` has two methods: `ListItems() ([]string, error)` and `GetSecrets(titles []string) ([]string, error)`. Backends with a slow listing also implement `backend.Cached`, so `select.go` can act on an outdated list and refresh it afterwards. Only titles and IDs may be cached on disk, never secret values. Implementations: `OnePassword` (shells out to `op` CLI) and `Dotenv` (reads .env files). `registry.go` maps config strings to implementations.
+`backend.Backend` has two methods: `ListItems() ([]string, error)` and `GetSecrets(titles []string) ([]string, error)`. Backends with a slow listing also implement `backend.Cached`, so `select.go` can act on an outdated list and refresh it afterwards. Only titles may be cached on disk: never secret values, and never item IDs, because an old ID keeps returning the old secret after another item takes over its title. Implementations: `OnePassword` (shells out to `op` CLI) and `Dotenv` (reads .env files). `registry.go` maps config strings to implementations.
 
 ### Key naming parsing
 

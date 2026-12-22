@@ -101,11 +101,11 @@ func TestOnePasswordIgnoresOldCacheFormat(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(op.cachePath()), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(op.cachePath(), []byte(`["OLD"]`), 0600); err != nil {
+	if err := os.WriteFile(op.cachePath(), []byte(`[{"id":"id1","title":"OLD"}]`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, ok := op.CachedItems(); ok {
-		t.Error("cache of titles without IDs should be ignored")
+		t.Error("cache of titles with IDs should be ignored")
 	}
 }
 
@@ -126,11 +126,31 @@ func TestOnePasswordGetsByID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(cache), "secret") {
-		t.Error("cache contains a secret value")
+	if string(cache) != `["A","B-x","DUP","DUP"]` {
+		t.Errorf("cache is %s, want only titles", cache)
 	}
 	if last := calls(t, dir)[1]; !strings.HasSuffix(last, "--vault CLI") {
 		t.Errorf("get not scoped to the vault: %s", last)
+	}
+}
+
+// Another item may have taken over the title since the listing was cached.
+func TestOnePasswordCachedListingGetsByTitle(t *testing.T) {
+	op, _ := fakeOp(t, listAndEcho)
+	if _, err := op.ListItems(); err != nil {
+		t.Fatal(err)
+	}
+
+	op = NewOnePassword("CLI", "credential")
+	if _, err := op.ListItems(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := op.GetSecrets([]string{"A"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0] != "secret-A" {
+		t.Errorf("got %q, want the item looked up by title", got[0])
 	}
 }
 

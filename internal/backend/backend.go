@@ -1,5 +1,11 @@
 package backend
 
+import "errors"
+
+// ErrNotFound is returned by GetSecrets if an item doesn't exist, for example
+// because it was renamed since it was listed.
+var ErrNotFound = errors.New("key not found")
+
 // Backend is the interface for secret storage providers.
 type Backend interface {
 	// ListItems returns all item titles from the backend.

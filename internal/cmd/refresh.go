@@ -41,9 +41,11 @@ func init() {
 // making this one wait. The child's output is discarded; in particular it must
 // not hold on to stdout, or the shell wrapper would wait for it.
 //
-// Call it only after a successful fetch, so it won't ask for authorization. It
+// Call it only once op has answered a fetch, so it won't ask for authorization. It
 // stays in the terminal session, which is what 1Password authorizes.
-func refreshInBackground() {
+//
+// It is a variable so that tests don't start their own binary.
+var refreshInBackground = func() {
 	exe, err := os.Executable()
 	if err != nil {
 		return

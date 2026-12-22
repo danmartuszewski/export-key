@@ -175,3 +175,21 @@ func TestLongListFitsTerminal(t *testing.T) {
 		}
 	}
 }
+
+func TestRefreshRemovingChosenItemIgnoresNextEnter(t *testing.T) {
+	for _, selected := range []bool{false, true} {
+		m := newModel(testItems(3), "")
+		if selected {
+			m.selected[0] = true
+			m.cursor = 1
+		}
+		next, _ := m.Update(itemsMsg(testItems(3)[1:]))
+		m = pressKey(t, next.(model), tea.KeyEnter)
+		if m.quitting {
+			t.Errorf("selected=%v: enter exported another item", selected)
+		}
+		if m = pressKey(t, m, tea.KeyEnter); !m.quitting {
+			t.Errorf("selected=%v: second enter ignored", selected)
+		}
+	}
+}

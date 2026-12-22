@@ -56,6 +56,9 @@ type model struct {
 	termHeight  int
 
 	refresh func() ([]keyitem.KeyItem, error)
+	// itemGone is set when a refresh removed the item under the cursor or a
+	// selected one. The next enter is ignored, as it may be meant for that item.
+	itemGone bool
 }
 
 // itemsMsg carries refreshed items into the running picker.
@@ -125,12 +128,18 @@ func (m model) setItems(items []keyitem.KeyItem) model {
 			next.selected[i] = true
 		}
 	}
+	next.itemGone = m.itemGone || len(next.selected) < len(selected)
 	next.cursor = min(m.cursor, max(0, len(next.filtered)-1))
+	found := false
 	for i, idx := range next.filtered {
 		if items[idx].Title == current {
 			next.cursor = i
+			found = true
 			break
 		}
+	}
+	if len(m.filtered) > 0 && !found {
+		next.itemGone = true
 	}
 	return next
 }
@@ -149,6 +158,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyPressMsg:
 		key := msg.String()
+
+		itemGone := m.itemGone
+		m.itemGone = false
+		if itemGone && key == "enter" {
+			return m, nil
+		}
 
 		// Always handle these regardless of filter state
 		switch key {
@@ -370,6 +385,10 @@ func (m model) render() string {
 	if len(m.selected) > 0 {
 		b.WriteString("  ")
 		b.WriteString(selectedCountStyle.Render(fmt.Sprintf("%d selected", len(m.selected))))
+	}
+	if m.itemGone {
+		b.WriteString("  ")
+		b.WriteString(selectedCountStyle.Render("a chosen key no longer exists, check the selection"))
 	}
 	b.WriteString("\n")
 

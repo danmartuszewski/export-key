@@ -83,7 +83,19 @@ func runSelect(cmd *cobra.Command, args []string) error {
 
 		if len(matches) == 1 {
 			if err := export(b, matches, ""); err != nil {
-				return err
+				if !stale || !errors.Is(err, backend.ErrNotFound) {
+					return err
+				}
+				// The key was renamed or deleted since the listing was cached.
+				titles, refreshErr := b.ListItems()
+				if refreshErr != nil {
+					return refreshErr
+				}
+				matches, matchErr := match(keyitem.ParseAll(titles), args[0])
+				if matchErr != nil || len(matches) != 1 {
+					return err
+				}
+				return export(b, matches, "")
 			}
 			if stale {
 				refreshInBackground()
@@ -158,7 +170,8 @@ func pick(b backend.Backend, items []keyitem.KeyItem, args []string, stale bool)
 
 	result, err := tui.RunPicker(items, "v"+Version, refresh)
 	if err != nil {
-		return err
+		// Typically there is no terminal, so say why a picker was needed.
+		return fmt.Errorf("%s, and the picker can't open: %w", pickReason(items, args), err)
 	}
 	if result.Canceled {
 		return nil
@@ -168,13 +181,27 @@ func pick(b backend.Backend, items []keyitem.KeyItem, args []string, stale bool)
 	if len(chosen) == 0 {
 		chosen = []keyitem.KeyItem{result.Item}
 	}
-	if err := export(b, chosen, ""); err != nil {
-		return err
-	}
-	if stale && !refreshed.Load() {
+	err = export(b, chosen, "")
+	if stale && !refreshed.Load() && (err == nil || errors.Is(err, backend.ErrNotFound)) {
 		refreshInBackground()
 	}
-	return nil
+	return err
+}
+
+// pickReason says why the arguments don't identify a single key.
+func pickReason(items []keyitem.KeyItem, args []string) string {
+	if len(args) != 1 {
+		return "no single key given"
+	}
+	matches, _ := match(items, args[0])
+	if len(matches) == 0 {
+		return fmt.Sprintf("no key matches %q", args[0])
+	}
+	titles := make([]string, len(matches))
+	for i, item := range matches {
+		titles[i] = item.Title
+	}
+	return fmt.Sprintf("%d keys match %q (%s)", len(matches), args[0], strings.Join(titles, ", "))
 }
 
 // export fetches the secrets and prints export statements to stdout for eval.
