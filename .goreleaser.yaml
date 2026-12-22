@@ -1,3 +1,5 @@
+version: 2
+
 project_name: export-key
 
 builds:
@@ -21,16 +23,16 @@ archives:
   - formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
 
-brews:
-  - repository:
+homebrew_casks:
+  - name: export-key
+    binaries:
+      - export-key
+    repository:
       owner: danmartuszewski
-      name: tap
+      name: homebrew-tap
       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     homepage: https://github.com/danmartuszewski/export-key
-    description: Export API keys from 1Password or dotenv as environment variables
-    license: MIT
-    install: |
-      bin.install "export-key"
+    description: "Export API keys from 1Password or dotenv as environment variables"
 
 changelog:
   sort: asc
