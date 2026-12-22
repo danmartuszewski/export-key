@@ -27,8 +27,6 @@ type PickerResult struct {
 // If refresh is not nil it runs in the background, and the items it returns
 // replace the initial ones while the picker is open.
 func RunPicker(items []keyitem.KeyItem, version string, refresh func() ([]keyitem.KeyItem, error)) (PickerResult, error) {
-	EnsureStderrRenderer()
-
 	m := newModel(items, version)
 	m.refresh = refresh
 

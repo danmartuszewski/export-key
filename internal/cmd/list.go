@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/danmartuszewski/export-key/internal/backend"
 	"github.com/danmartuszewski/export-key/internal/config"
 	"github.com/danmartuszewski/export-key/internal/keyitem"
@@ -23,8 +24,6 @@ func init() {
 }
 
 func runList(cmd *cobra.Command, args []string) error {
-	tui.EnsureStderrRenderer()
-
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
@@ -59,7 +58,7 @@ func runList(cmd *cobra.Command, args []string) error {
 	numPad := fmt.Sprintf("%-*s", maxNum+1, "#")
 	envPad := fmt.Sprintf("%-*s", maxEnv, "ENV VAR")
 	titlePad := fmt.Sprintf("%-*s", maxTitle, "TITLE")
-	fmt.Fprintf(os.Stderr, "  %s  %s  %s  %s\n",
+	_, _ = lipgloss.Fprintf(os.Stderr, "  %s  %s  %s  %s\n",
 		tui.ListHeaderStyle.Render(numPad),
 		tui.ListHeaderStyle.Render(envPad),
 		tui.ListHeaderStyle.Render(titlePad),
@@ -68,7 +67,7 @@ func runList(cmd *cobra.Command, args []string) error {
 
 	// Separator
 	sep := strings.Repeat("─", maxNum+1+maxEnv+maxTitle+20)
-	fmt.Fprintf(os.Stderr, "  %s\n", tui.ListSeparatorStyle.Render(sep))
+	_, _ = lipgloss.Fprintf(os.Stderr, "  %s\n", tui.ListSeparatorStyle.Render(sep))
 
 	// Items
 	for i, item := range items {
@@ -95,7 +94,7 @@ func runList(cmd *cobra.Command, args []string) error {
 			projectCol = tui.ListProjectTagStyle.Render(item.ProjectString())
 		}
 
-		fmt.Fprintf(os.Stderr, "  %s  %s  %s  %s\n",
+		_, _ = lipgloss.Fprintf(os.Stderr, "  %s  %s  %s  %s\n",
 			tui.ListNumberStyle.Render(num),
 			tui.ListEnvVarStyle.Render(env),
 			titleRendered,
