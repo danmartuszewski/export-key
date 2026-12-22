@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/danmartuszewski/export-key/internal/keyitem"
 )
 
@@ -24,15 +24,13 @@ type PickerResult struct {
 }
 
 // RunPicker shows the interactive TUI picker on stderr and returns the selection.
-func RunPicker(items []keyitem.KeyItem, version string) (PickerResult, error) {
-	EnsureStderrRenderer()
-
+// If refresh is not nil it runs in the background, and the items it returns
+// replace the initial ones while the picker is open.
+func RunPicker(items []keyitem.KeyItem, version string, refresh func() ([]keyitem.KeyItem, error)) (PickerResult, error) {
 	m := newModel(items, version)
+	m.refresh = refresh
 
-	p := tea.NewProgram(m,
-		tea.WithOutput(os.Stderr),
-		tea.WithAltScreen(),
-	)
+	p := tea.NewProgram(m, tea.WithOutput(os.Stderr))
 
 	finalModel, err := p.Run()
 	if err != nil {
@@ -56,7 +54,15 @@ type model struct {
 	maxEnvLen   int
 	maxTitleLen int
 	termHeight  int
+
+	refresh func() ([]keyitem.KeyItem, error)
+	// itemGone is set when a refresh removed the item under the cursor or a
+	// selected one. The next enter is ignored, as it may be meant for that item.
+	itemGone bool
 }
+
+// itemsMsg carries refreshed items into the running picker.
+type itemsMsg []keyitem.KeyItem
 
 func newModel(items []keyitem.KeyItem, version string) model {
 	indices := make([]int, len(items))
@@ -83,17 +89,81 @@ func newModel(items []keyitem.KeyItem, version string) model {
 }
 
 func (m model) Init() tea.Cmd {
-	return nil
+	if m.refresh == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		items, err := m.refresh()
+		if err != nil {
+			// Keep the current items. A persisting problem, such as a locked
+			// vault, is reported when the secret is fetched.
+			return nil
+		}
+		return itemsMsg(items)
+	}
+}
+
+// setItems replaces the items, keeping the filter, the space selections and
+// the item under the cursor.
+func (m model) setItems(items []keyitem.KeyItem) model {
+	current := ""
+	if len(m.filtered) > 0 {
+		current = m.items[m.filtered[m.cursor]].Title
+	}
+	selected := make(map[string]bool, len(m.selected))
+	for idx := range m.selected {
+		selected[m.items[idx].Title] = true
+	}
+
+	next := newModel(items, m.version)
+	next.refresh = m.refresh
+	next.termHeight = m.termHeight
+	next.filter = m.filter
+	// A numeric filter moves the cursor instead of narrowing the list.
+	if _, err := strconv.Atoi(m.filter); err != nil {
+		next.applyFilter()
+	}
+	for i, item := range items {
+		if selected[item.Title] {
+			next.selected[i] = true
+		}
+	}
+	next.itemGone = m.itemGone || len(next.selected) < len(selected)
+	next.cursor = min(m.cursor, max(0, len(next.filtered)-1))
+	found := false
+	for i, idx := range next.filtered {
+		if items[idx].Title == current {
+			next.cursor = i
+			found = true
+			break
+		}
+	}
+	if len(m.filtered) > 0 && !found {
+		next.itemGone = true
+	}
+	return next
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case itemsMsg:
+		if m.quitting {
+			return m, nil
+		}
+		return m.setItems(msg), nil
+
 	case tea.WindowSizeMsg:
 		m.termHeight = msg.Height
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		key := msg.String()
+
+		itemGone := m.itemGone
+		m.itemGone = false
+		if itemGone && key == "enter" {
+			return m, nil
+		}
 
 		// Always handle these regardless of filter state
 		switch key {
@@ -135,7 +205,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 
-		case " ":
+		case "space":
 			// Toggle selection on current item
 			if len(m.filtered) > 0 {
 				idx := m.filtered[m.cursor]
@@ -277,7 +347,28 @@ func fuzzyMatch(pattern, text string) bool {
 	return strings.Contains(text, pattern)
 }
 
-func (m model) View() string {
+func (m model) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	return v
+}
+
+// chromeHeight is the number of lines around the items: header and footer.
+const chromeHeight = 6
+
+// visibleRange returns the part of the filtered items that fits the terminal,
+// keeping the cursor in view.
+func (m model) visibleRange() (start, end int) {
+	n := len(m.filtered)
+	if m.termHeight == 0 {
+		return 0, n
+	}
+	rows := max(1, m.termHeight-chromeHeight)
+	start = max(0, min(m.cursor-rows/2, n-rows))
+	return start, min(n, start+rows)
+}
+
+func (m model) render() string {
 	if m.quitting {
 		return ""
 	}
@@ -295,6 +386,10 @@ func (m model) View() string {
 		b.WriteString("  ")
 		b.WriteString(selectedCountStyle.Render(fmt.Sprintf("%d selected", len(m.selected))))
 	}
+	if m.itemGone {
+		b.WriteString("  ")
+		b.WriteString(selectedCountStyle.Render("a chosen key no longer exists, check the selection"))
+	}
 	b.WriteString("\n")
 
 	// Filter prompt
@@ -308,7 +403,9 @@ func (m model) View() string {
 	b.WriteString("\n\n")
 
 	// Items
-	for i, idx := range m.filtered {
+	start, end := m.visibleRange()
+	for i := start; i < end; i++ {
+		idx := m.filtered[i]
 		item := m.items[idx]
 		isCursor := i == m.cursor
 		isChecked := m.selected[idx]

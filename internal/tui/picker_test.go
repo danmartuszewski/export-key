@@ -2,9 +2,10 @@ package tui
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/danmartuszewski/export-key/internal/keyitem"
 )
 
@@ -71,10 +72,7 @@ func TestNumberThenEnterSelectsItem(t *testing.T) {
 func pressRune(t *testing.T, m model, r rune) model {
 	t.Helper()
 
-	next, _ := m.Update(tea.KeyMsg{
-		Type:  tea.KeyRunes,
-		Runes: []rune{r},
-	})
+	next, _ := m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 
 	updated, ok := next.(model)
 	if !ok {
@@ -84,10 +82,10 @@ func pressRune(t *testing.T, m model, r rune) model {
 	return updated
 }
 
-func pressKey(t *testing.T, m model, key tea.KeyType) model {
+func pressKey(t *testing.T, m model, key rune) model {
 	t.Helper()
 
-	next, _ := m.Update(tea.KeyMsg{Type: key})
+	next, _ := m.Update(tea.KeyPressMsg{Code: key})
 
 	updated, ok := next.(model)
 	if !ok {
@@ -102,11 +100,96 @@ func testItems(count int) []keyitem.KeyItem {
 	for i := 1; i <= count; i++ {
 		envVar := fmt.Sprintf("KEY_%02d", i)
 		items[i-1] = keyitem.KeyItem{
-			Title:   envVar + "-project",
-			EnvVar:  envVar,
+			Title:    envVar + "-project",
+			EnvVar:   envVar,
 			Projects: []string{"project"},
 		}
 	}
 
 	return items
+}
+
+func TestRefreshKeepsCursorSelectionAndFilter(t *testing.T) {
+	m := newModel(keyitem.ParseAll([]string{"AA", "AB", "B"}), "")
+	m = pressRune(t, m, 'A')
+	m.cursor = 1         // AB
+	m.selected[0] = true // AA
+	m.termHeight = 24
+
+	next, _ := m.Update(itemsMsg(keyitem.ParseAll([]string{"NEW", "NEW_A", "AA", "AB", "B"})))
+	m = next.(model)
+
+	if got := m.items[m.filtered[m.cursor]].Title; got != "AB" {
+		t.Errorf("cursor on %q, want AB", got)
+	}
+	if len(m.selected) != 1 || !m.selected[2] {
+		t.Errorf("selected = %v, want only AA (index 2)", m.selected)
+	}
+	if m.filter != "A" || len(m.filtered) != 3 || m.termHeight != 24 {
+		t.Errorf("filter %q with %d matches, height %d", m.filter, len(m.filtered), m.termHeight)
+	}
+}
+
+func TestRefreshToFewerItems(t *testing.T) {
+	m := newModel(testItems(5), "")
+	m.cursor = 4
+	for _, items := range [][]keyitem.KeyItem{testItems(2), nil, testItems(1)} {
+		next, _ := m.Update(itemsMsg(items))
+		m = next.(model)
+		if m.cursor < 0 || m.cursor > max(0, len(items)-1) {
+			t.Errorf("cursor %d out of range for %d items", m.cursor, len(items))
+		}
+	}
+}
+
+func TestKeyBindings(t *testing.T) {
+	m := newModel(testItems(3), "")
+	m = pressRune(t, m, ' ')
+	if !m.selected[0] || m.cursor != 1 {
+		t.Errorf("space: selected = %v, cursor = %d", m.selected, m.cursor)
+	}
+	m = pressRune(t, m, 'G')
+	if m.cursor != 2 {
+		t.Errorf("G: cursor = %d, want 2", m.cursor)
+	}
+	next, _ := m.Update(tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl})
+	if got := next.(model).result.Items; len(got) != 3 {
+		t.Errorf("ctrl+a exported %d items, want 3", len(got))
+	}
+	if m = pressKey(t, m, tea.KeyEscape); !m.quitting || !m.result.Canceled {
+		t.Error("esc should cancel")
+	}
+}
+
+func TestLongListFitsTerminal(t *testing.T) {
+	m := newModel(testItems(40), "")
+	m.termHeight = 16
+	for _, cursor := range []int{0, 1, 20, 38, 39} {
+		m.cursor = cursor
+		out := m.render()
+		if lines := strings.Count(out, "\n"); lines != m.termHeight {
+			t.Errorf("cursor %d: %d lines, want %d", cursor, lines, m.termHeight)
+		}
+		if name := m.items[cursor].EnvVar; !strings.Contains(out, name) {
+			t.Errorf("cursor %d: %s is not visible", cursor, name)
+		}
+	}
+}
+
+func TestRefreshRemovingChosenItemIgnoresNextEnter(t *testing.T) {
+	for _, selected := range []bool{false, true} {
+		m := newModel(testItems(3), "")
+		if selected {
+			m.selected[0] = true
+			m.cursor = 1
+		}
+		next, _ := m.Update(itemsMsg(testItems(3)[1:]))
+		m = pressKey(t, next.(model), tea.KeyEnter)
+		if m.quitting {
+			t.Errorf("selected=%v: enter exported another item", selected)
+		}
+		if m = pressKey(t, m, tea.KeyEnter); !m.quitting {
+			t.Errorf("selected=%v: second enter ignored", selected)
+		}
+	}
 }

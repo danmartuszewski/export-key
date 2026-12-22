@@ -45,15 +45,15 @@ See [README.md](README.md) for user-facing docs (install, usage, key naming, bac
 
 ### Stdout/stderr contract
 
-This is the most important invariant: `select.go` prints `export VAR="value"` to stdout and status messages to stderr. The shell wrapper in `internal/shell/` evals stdout. Breaking this (e.g., printing a log to stdout) will inject garbage into the user's shell.
+This is the most important invariant: `select.go` prints `export VAR='value'` to stdout and status messages to stderr. The shell wrapper in `internal/shell/` evals stdout. Breaking this (e.g., printing a log to stdout) will inject garbage into the user's shell. Values must go through `shell.Quote` and names through `shell.ValidName`, because the output is eval'd.
 
 ### Data flow
 
-`select.go` orchestrates everything: loads config → creates backend → lists items → parses into KeyItems → routes to number/query/project/TUI picker → fetches secret → prints export.
+`select.go` orchestrates everything: loads config → creates backend → lists items → parses into KeyItems → routes to number/query/project/TUI picker → fetches secrets → prints exports → refreshes an outdated item list in the background.
 
 ### Backend interface
 
-`backend.Backend` has two methods: `ListItems() ([]string, error)` and `GetSecret(title string) (string, error)`. Implementations: `OnePassword` (shells out to `op` CLI) and `Dotenv` (reads .env files). `registry.go` maps config strings to implementations.
+`backend.Backend` has two methods: `ListItems() ([]string, error)` and `GetSecrets(titles []string) ([]string, error)`. Backends with a slow listing also implement `backend.Cached`, so `select.go` can act on an outdated list and refresh it afterwards. Only titles may be cached on disk: never secret values, and never item IDs, because an old ID keeps returning the old secret after another item takes over its title. Implementations: `OnePassword` (shells out to `op` CLI) and `Dotenv` (reads .env files). `registry.go` maps config strings to implementations.
 
 ### Key naming parsing
 
@@ -62,3 +62,7 @@ This is the most important invariant: `select.go` prints `export VAR="value"` to
 ### Version injection
 
 `Version`, `Commit`, `BuildDate` are package-level vars in `internal/cmd/version.go`, injected via `-ldflags -X` at build time. The Makefile, `.goreleaser.yaml`, and GitHub Actions all use this pattern.
+
+### Releases
+
+Merging the release PR opened by Release Please publishes a release: `release-please.yml` creates the tag and calls `release.yml`, which runs GoReleaser to upload binaries and push the cask to `danmartuszewski/homebrew-tap` with `HOMEBREW_TAP_TOKEN`. To retry a failed release, run `release.yml` manually with the tag.

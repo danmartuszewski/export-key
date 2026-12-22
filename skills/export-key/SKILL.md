@@ -20,8 +20,8 @@ Use `ek` **before** asking the user to paste a value. Never request a secret val
 ## Commands
 
 ```bash
-# Export a single key by env-var name
-# Matches an exact 1Password item title or the BASE-* pattern
+# Export a single key. Matches any part of the item title, ignoring case, so
+# check the "Exported NAME" message: it may be a different key than you need
 ek OPENAI_API_KEY
 
 # Export every key tagged with a project
@@ -30,8 +30,8 @@ ek .myproject
 # Open the interactive picker (when the name is unknown)
 ek
 
-# List available keys without exporting anything
-export-key list
+# List available keys without exporting anything (prints to stderr)
+export-key list 2>&1
 ```
 
 ## Verifying without leaking
@@ -55,8 +55,19 @@ If your tooling spawns a fresh shell per command, chain commands with `&&` or ru
 
 ## If `ek` is not found
 
-Shell integration isn't loaded. Tell the user — do not modify their shell config without permission. Setup instructions: <https://github.com/danmartuszewski/export-key>.
+If `command -v export-key` works, your shell probably doesn't read the user's shell config, which is normal for non-interactive shells. Define `ek` first in the same command; this changes no files:
 
-## If a key is not found
+```bash
+eval "$(export-key init zsh)" && ek OPENAI_API_KEY && some-command   # or: init bash
+```
 
-`ek` exits non-zero and prints a message to stderr. Don't guess at alternative names — tell the user the key wasn't found and ask whether they want to add it to their backend.
+If `export-key` is missing too, tell the user. Do not install it or modify their shell config without permission. Setup instructions: <https://github.com/danmartuszewski/export-key>.
+
+## If a key is not exported
+
+Without a terminal, `ek` exits non-zero and says why on stderr:
+
+- **No key matches:** if the user says they just added or renamed it, run `export-key refresh` (it updates the cached list of key names, never values) and try once more. Otherwise don't guess at alternative names: tell the user the key wasn't found and ask whether they want to add it to their backend.
+- **Several keys match:** run `export-key list 2>&1` and use the number of the right one, e.g. `ek 3`. Ask the user if it isn't clear which one they mean.
+
+In a terminal, `ek` opens an interactive picker in both cases. Cancelling it exits non-zero.

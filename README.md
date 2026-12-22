@@ -12,7 +12,7 @@
 
 ```bash
 # Before: copy-pasting from 1Password, managing .env files
-op item get "OPENAI_API_KEY" --vault CLI --fields credential | pbcopy
+op item get "OPENAI_API_KEY" --vault CLI --fields credential --reveal | pbcopy
 export OPENAI_API_KEY="sk-..."
 
 # After
@@ -20,16 +20,17 @@ ek openai
 ```
 
 ```bash
-ek                           # interactive fuzzy picker
+ek                           # interactive picker
 ek 3                         # export by number
-ek openai                    # fuzzy match by name
+ek openai                    # match part of the name; several matches open the picker
 ek .myapp                    # export all keys for a project
 export-key list              # list available keys
+export-key refresh           # refresh the cached key list now
 ```
 
 ## How it works
 
-A Go binary outputs `export VAR="value"` to stdout. A thin shell function `eval`s it, setting the variable in your current shell. The TUI renders on stderr so it doesn't interfere with the export. Same pattern used by direnv, fnm, and rbenv.
+A Go binary outputs `export VAR='value'` to stdout. A thin shell function `eval`s it, setting the variable in your current shell. The TUI renders on stderr so it doesn't interfere with the export. Values are quoted so that the shell takes them literally, including `$`, backticks and quotes. Same pattern used by direnv, fnm, and rbenv.
 
 ## Install
 
@@ -39,6 +40,8 @@ A Go binary outputs `export VAR="value"` to stdout. A thin shell function `eval`
 brew install danmartuszewski/tap/export-key
 ```
 
+The binary isn't notarized by Apple, so the cask clears the download quarantine to let macOS run it.
+
 ### Go
 
 ```bash
@@ -47,29 +50,31 @@ go install github.com/danmartuszewski/export-key/cmd/export-key@latest
 
 ### Shell integration
 
-Add to your `~/.zshrc` (or `~/.bashrc`, `~/.config/fish/config.fish`):
+Add the line for your shell to its config file:
 
 ```bash
-eval "$(export-key init zsh)"
+eval "$(export-key init zsh)"     # ~/.zshrc
+eval "$(export-key init bash)"    # ~/.bashrc
+export-key init fish | source     # ~/.config/fish/config.fish
 ```
 
-Or if you prefer a minimal one-liner instead:
+This defines the `ek` function, which wraps `export-key select`. It returns a non-zero exit code when an export fails or you cancel the picker, so `ek KEY && command` is safe.
 
-```bash
-ek() { eval "$(export-key select "$@")"; }
-```
+### Picker
 
-Both define the `ek` function that wraps `export-key select`. The `init` variant stays in sync with binary updates automatically.
+Type to filter, or type a number to jump to that key. `↑`/`↓` move, `Space` selects several keys, `Enter` exports, `Ctrl+A` exports everything visible, and `Esc` cancels.
+
+While the filter is empty, `j`, `k`, `g` and `G` also move and `q` quits, so a filter can't start with those letters.
 
 ## Coding agents
 
-Install the export-key agent skill so coding agents (Claude Code, Codex, Cursor, Cline, and ~50 others) know how to load secrets via `ek` instead of asking you to paste API keys into chat:
+Install the export-key agent skill so coding agents (Claude Code, Codex, Cursor, Cline, and many others) know how to load secrets via `ek` instead of asking you to paste API keys into chat:
 
 ```bash
 npx skills add danmartuszewski/export-key
 ```
 
-This places `SKILL.md` into your agent's skills directory. Distribution is powered by [vercel-labs/skills](https://github.com/vercel-labs/skills); the same command works across all supported agents.
+This installs the skill for the current project; add `-g` to install it for all of them. Distribution is powered by [vercel-labs/skills](https://github.com/vercel-labs/skills); the same command works across all supported agents.
 
 ### Onboard your agent to export-key
 
@@ -89,10 +94,10 @@ wraps it. Source: https://github.com/danmartuszewski/export-key
 ## How to use it
 
 ```bash
-ek OPENAI_API_KEY        # export a single key by env-var name
+ek OPENAI_API_KEY        # export the key whose name contains this (any case)
 ek .myproject            # export every key tagged with a project
 ek                       # interactive picker when the name is unknown
-export-key list          # list available keys without exporting
+export-key list 2>&1     # list available keys without exporting
 ```
 
 Item titles in the backend follow `ENV_VAR_NAME` or `ENV_VAR_NAME-project[,project2]`.
@@ -105,9 +110,13 @@ Everything before the first `-` becomes the env-var name.
   `[ -n "$VAR" ] && echo set || echo missing`.
 - `ek` modifies the CURRENT shell. Run dependent commands in the same shell
   invocation (chain with `&&` if your tooling spawns a fresh shell per command).
-- If `ek` is missing, shell integration isn't loaded — tell me, don't modify
-  my shell config without asking.
-- If a key isn't found, tell me — don't guess at alternative names.
+- Check the "Exported NAME" message: a partial match can export a different key
+  than the one you need.
+- If `ek` is missing but `command -v export-key` works, your shell probably
+  doesn't read my shell config. Run `eval "$(export-key init zsh)"` (or `bash`)
+  first in the same command. Don't modify my shell config without asking.
+- If no key matches, tell me — don't guess at alternative names. If several
+  match, use the number shown by `export-key list 2>&1`.
 
 ## Install (only if not already installed — check `command -v export-key` first)
 
@@ -115,17 +124,18 @@ Everything before the first `-` becomes the env-var name.
    - macOS/Linux with Homebrew: `brew install danmartuszewski/tap/export-key`
    - Otherwise: `go install github.com/danmartuszewski/export-key/cmd/export-key@latest`
 2. Shell integration: detect my shell from $SHELL, then add
-   `eval "$(export-key init <shell>)"` to the matching rc file (~/.zshrc,
-   ~/.bashrc, or ~/.config/fish/config.fish). Skip if the line is already there.
+   `eval "$(export-key init zsh)"` to ~/.zshrc, `eval "$(export-key init bash)"`
+   to ~/.bashrc, or `export-key init fish | source` to
+   ~/.config/fish/config.fish. Skip if the line is already there.
    Ask me before modifying the file.
 3. Agent skill (so this onboarding is loaded automatically next time):
-   `npx skills add danmartuszewski/export-key`
+   `npx skills add -g danmartuszewski/export-key`
 4. Verify with `export-key version`.
 ````
 
 ## Key naming convention
 
-Item titles in 1Password follow this pattern:
+Item titles in 1Password, or key names in a dotenv file, follow this pattern:
 
 ```
 ENV_VAR_NAME           -> env var: ENV_VAR_NAME, no project
@@ -134,6 +144,8 @@ ENV_VAR_NAME-a,b       -> env var: ENV_VAR_NAME, projects: a, b
 ```
 
 Everything before the first `-` becomes the environment variable name. Everything after is a comma-separated list of project tags.
+
+Items whose name isn't a valid variable name (letters, digits and `_`, not starting with a digit) are listed, but skipped with a warning when you export.
 
 ### Project grouping
 
@@ -146,7 +158,7 @@ SHARED_KEY-myapp,infra     -> projects: myapp, infra
 AWS_ACCESS_KEY             -> no project
 ```
 
-`ek .myapp` (or `ek -p myapp`) exports all keys tagged with that project at once. `SHARED_KEY` above would be included in both `ek .myapp` and `ek .infra`.
+`ek .myapp` (or `ek -p myapp`) exports all keys tagged with that project at once. `SHARED_KEY` above would be included in both `ek .myapp` and `ek .infra`. Project names must match exactly, including case. `ek .` exports all keys that have no project.
 
 ## Security
 
@@ -159,7 +171,7 @@ Common ways secrets get leaked and how export-key handles them:
 | **Secrets in clipboard** | Copy-paste from 1Password leaves secrets in clipboard history | Secrets go directly from the vault to your shell, no clipboard involved |
 | **Secrets committed to git** | `.env` files accidentally checked in | With 1Password backend, there are no local files to commit |
 | **Secrets shared across sessions** | `.env` loaded at shell startup persists across all terminals | Keys live only in the shell session where you exported them |
-| **Secrets read by AI agents** | Coding agents (Claude Code, Codex, Warp AI) can read `.env` files, shell history, and dotfiles in your project | No local secret files to read - keys exist only as in-memory env vars in your shell session |
+| **Secrets read by AI agents** | Coding agents (Claude Code, Codex, Warp AI) can read `.env` files, shell history, and dotfiles in your project | With 1Password there are no local secret files to read. Programs started from a shell, including agents, do inherit the keys exported in it |
 
 Even with the dotenv backend, export-key is safer than `source .env` - keys are loaded selectively (only what you pick) and on demand (not at every shell startup).
 
@@ -167,9 +179,9 @@ Even with the dotenv backend, export-key is safer than `source .env` - keys are 
 
 Coding agents like Claude Code, Codex, and Warp AI read your shell configuration files (`.bashrc`, `.zshrc`, `.profile`) as part of their normal operation. If your API keys are in those files, every agent session has direct access to them.
 
-Even with the dotenv backend, storing secrets in a dedicated `.env` file that only export-key references is much better than putting them in `.zshrc`. Your `.env` can live outside the project directory (e.g. `~/.secrets.env`) where agents have no reason to look. No agent knows the file exists or where to find it. You can also block agents from reading it through their configuration (e.g. `.claude/settings.json` for Claude Code or `.codexrc` for Codex).
+Even with the dotenv backend, storing secrets in a dedicated `.env` file that only export-key references is much better than putting them in `.zshrc`. Your `.env` can live outside the project directory (e.g. `~/.secrets.env`) where agents have no reason to look. You can also block agents from reading it through their configuration (e.g. `.claude/settings.json` for Claude Code or `~/.codex/config.toml` for Codex).
 
-Agents will always read `.zshrc` because it's a standard file in a known location. A custom `.env` path that only export-key references through its own config is invisible to them by default.
+This makes accidental exposure less likely, but it is not access control: an agent that can run commands as you can also read export-key's config and that file, or run `ek` itself.
 
 ## Backends
 
@@ -177,9 +189,17 @@ Agents will always read `.zshrc` because it's a standard file in a known locatio
 
 Uses the `op` CLI. Make sure you have [1Password CLI](https://developer.1password.com/docs/cli) installed and signed in.
 
+Calls to `op` are slow, so export-key keeps them to a minimum:
+
+- The list of item titles is cached in your user cache directory for up to 7 days. **Secret values are never cached**; they are fetched from 1Password on every export.
+- A list older than 30 seconds is still used right away and refreshed in the background: while the picker is open, or after the export. The list is refreshed first if your query isn't in it, if you name a variable and only a project variant such as `KEY-myapp` is listed, or if you export a whole project.
+- Several keys are fetched in parallel.
+
+If you just added or renamed a key and part of its name also matches another key, run `export-key refresh` first.
+
 ### Dotenv
 
-For users without 1Password. Reads plaintext `.env` files.
+For users without 1Password. Reads plaintext `.env` files. Lines may start with `export`. Surrounding quotes are removed; otherwise values are used as written, without expanding variables such as `$HOME` or stripping comments after a value.
 
 > **Note:** Dotenv files store secrets in plaintext. Use 1Password for better security.
 
@@ -195,6 +215,8 @@ onepassword:
 dotenv:
   paths: [.env, ~/.secrets.env]
 ```
+
+The 1Password settings above are the defaults. By default only `.env` in the current directory is read. Missing dotenv files are ignored, and if several files define the same key, the last one wins.
 
 ### Environment variable overrides
 

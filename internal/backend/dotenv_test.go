@@ -242,3 +242,14 @@ func TestDotenvCaching(t *testing.T) {
 		t.Errorf("cached read got %q, want %q (should be cached)", val2, "original")
 	}
 }
+
+func TestDotenvExportPrefix(t *testing.T) {
+	d := NewDotenv([]string{writeTempEnv(t, "export KEY=val\n")})
+	got, err := d.GetSecrets([]string{"KEY"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0] != "val" {
+		t.Errorf("got %q, want %q", got[0], "val")
+	}
+}

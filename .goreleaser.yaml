@@ -1,3 +1,5 @@
+version: 2
+
 project_name: export-key
 
 builds:
@@ -18,19 +20,30 @@ builds:
       - arm64
 
 archives:
-  - format: tar.gz
+  - formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
 
-brews:
-  - repository:
+homebrew_casks:
+  - name: export-key
+    binaries:
+      - export-key
+    repository:
       owner: danmartuszewski
-      name: tap
+      name: homebrew-tap
       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     homepage: https://github.com/danmartuszewski/export-key
-    description: Export API keys from 1Password or dotenv as environment variables
-    license: MIT
-    install: |
-      bin.install "export-key"
+    description: "Export API keys from 1Password or dotenv as environment variables"
+    # Not notarized by Apple: clear the download quarantine so macOS runs it.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/export-key"]
+          end
+
+release:
+  # Lets a release that failed halfway be retried.
+  replace_existing_artifacts: true
 
 changelog:
   sort: asc
