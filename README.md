@@ -20,9 +20,9 @@ ek openai
 ```
 
 ```bash
-ek                           # interactive fuzzy picker
+ek                           # interactive picker
 ek 3                         # export by number
-ek openai                    # fuzzy match by name
+ek openai                    # match part of the name
 ek .myapp                    # export all keys for a project
 export-key list              # list available keys
 export-key refresh           # refresh the cached key list now
@@ -30,7 +30,7 @@ export-key refresh           # refresh the cached key list now
 
 ## How it works
 
-A Go binary outputs `export VAR="value"` to stdout. A thin shell function `eval`s it, setting the variable in your current shell. The TUI renders on stderr so it doesn't interfere with the export. Same pattern used by direnv, fnm, and rbenv.
+A Go binary outputs `export VAR='value'` to stdout. A thin shell function `eval`s it, setting the variable in your current shell. The TUI renders on stderr so it doesn't interfere with the export. Values are quoted so that the shell takes them literally, including `$`, backticks and quotes. Same pattern used by direnv, fnm, and rbenv.
 
 ## Install
 
@@ -136,6 +136,8 @@ ENV_VAR_NAME-a,b       -> env var: ENV_VAR_NAME, projects: a, b
 
 Everything before the first `-` becomes the environment variable name. Everything after is a comma-separated list of project tags.
 
+Items whose name isn't a valid variable name (letters, digits and `_`, not starting with a digit) are skipped with a warning.
+
 ### Project grouping
 
 Keys sharing the same project tag belong to the same project. A key can belong to multiple projects:
@@ -188,7 +190,7 @@ If you just added a key and `ek <query>` picks an older match, run `export-key r
 
 ### Dotenv
 
-For users without 1Password. Reads plaintext `.env` files.
+For users without 1Password. Reads plaintext `.env` files. Lines may start with `export`. Values are used as written, so variables such as `$HOME` are not expanded.
 
 > **Note:** Dotenv files store secrets in plaintext. Use 1Password for better security.
 

@@ -45,11 +45,11 @@ See [README.md](README.md) for user-facing docs (install, usage, key naming, bac
 
 ### Stdout/stderr contract
 
-This is the most important invariant: `select.go` prints `export VAR="value"` to stdout and status messages to stderr. The shell wrapper in `internal/shell/` evals stdout. Breaking this (e.g., printing a log to stdout) will inject garbage into the user's shell. Values must go through `shell.Quote` and names through `shell.ValidName`, because the output is eval'd.
+This is the most important invariant: `select.go` prints `export VAR='value'` to stdout and status messages to stderr. The shell wrapper in `internal/shell/` evals stdout. Breaking this (e.g., printing a log to stdout) will inject garbage into the user's shell. Values must go through `shell.Quote` and names through `shell.ValidName`, because the output is eval'd.
 
 ### Data flow
 
-`select.go` orchestrates everything: loads config → creates backend → lists items → parses into KeyItems → routes to number/query/project/TUI picker → fetches secret → prints export.
+`select.go` orchestrates everything: loads config → creates backend → lists items → parses into KeyItems → routes to number/query/project/TUI picker → fetches secrets → prints exports → refreshes an outdated item list in the background.
 
 ### Backend interface
 

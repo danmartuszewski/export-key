@@ -59,4 +59,6 @@ Shell integration isn't loaded. Tell the user — do not modify their shell conf
 
 ## If a key is not found
 
+If the user says they just added or renamed it, run `export-key refresh` (it updates the cached list of key names, never values) and try once more. Otherwise:
+
 `ek` exits non-zero and prints a message to stderr. Don't guess at alternative names — tell the user the key wasn't found and ask whether they want to add it to their backend.
