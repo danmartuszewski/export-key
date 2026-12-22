@@ -16,6 +16,7 @@ import (
 var listCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List available keys",
+	Long:  "List available keys. The list goes to stderr, so use 2>&1 to filter it:\n  export-key list 2>&1 | grep -i openai",
 	RunE:  runList,
 }
 
@@ -54,11 +55,15 @@ func runList(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// Print everything at once: each lipgloss print detects the terminal's
+	// colors again, which is slow inside tmux.
+	var out strings.Builder
+
 	// Header
 	numPad := fmt.Sprintf("%-*s", maxNum+1, "#")
 	envPad := fmt.Sprintf("%-*s", maxEnv, "ENV VAR")
 	titlePad := fmt.Sprintf("%-*s", maxTitle, "TITLE")
-	_, _ = lipgloss.Fprintf(os.Stderr, "  %s  %s  %s  %s\n",
+	fmt.Fprintf(&out, "  %s  %s  %s  %s\n",
 		tui.ListHeaderStyle.Render(numPad),
 		tui.ListHeaderStyle.Render(envPad),
 		tui.ListHeaderStyle.Render(titlePad),
@@ -67,7 +72,7 @@ func runList(cmd *cobra.Command, args []string) error {
 
 	// Separator
 	sep := strings.Repeat("─", maxNum+1+maxEnv+maxTitle+20)
-	_, _ = lipgloss.Fprintf(os.Stderr, "  %s\n", tui.ListSeparatorStyle.Render(sep))
+	fmt.Fprintf(&out, "  %s\n", tui.ListSeparatorStyle.Render(sep))
 
 	// Items
 	for i, item := range items {
@@ -94,7 +99,7 @@ func runList(cmd *cobra.Command, args []string) error {
 			projectCol = tui.ListProjectTagStyle.Render(item.ProjectString())
 		}
 
-		_, _ = lipgloss.Fprintf(os.Stderr, "  %s  %s  %s  %s\n",
+		fmt.Fprintf(&out, "  %s  %s  %s  %s\n",
 			tui.ListNumberStyle.Render(num),
 			tui.ListEnvVarStyle.Render(env),
 			titleRendered,
@@ -102,6 +107,6 @@ func runList(cmd *cobra.Command, args []string) error {
 		)
 	}
 
-	fmt.Fprintln(os.Stderr)
+	_, _ = lipgloss.Fprintln(os.Stderr, out.String())
 	return nil
 }
