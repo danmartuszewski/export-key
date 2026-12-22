@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.2.0](https://github.com/danmartuszewski/export-key/compare/v1.1.0...v1.2.0) (2026-12-22)
+
+
+### Features
+
+* speed up exports from 1Password ([d621696](https://github.com/danmartuszewski/export-key/commit/d621696c6a719662f08276ed9d935a765e0efc64))
+
+
+### Bug Fixes
+
+* detect terminal colors once in list ([28bc8d1](https://github.com/danmartuszewski/export-key/commit/28bc8d1c3ecf8e69ac911eb3b9fbdf4b9813b25e))
+* don't export a project variant instead of a new plain key ([965772b](https://github.com/danmartuszewski/export-key/commit/965772b7ed99986229aa25fd00238828d92edad7))
+* never export an outdated key from a cached listing ([c384a06](https://github.com/danmartuszewski/export-key/commit/c384a06e89c3b5a8392c436736b04a6242b755ae))
+* print completion candidates to stdout ([fdc0cc3](https://github.com/danmartuszewski/export-key/commit/fdc0cc3f86578701faf9cb003f77e799ae48e05c))
+* quote exported values literally ([78968cb](https://github.com/danmartuszewski/export-key/commit/78968cb8daab7ac53056422b870d4694332ff97f))
+* reject unsupported shells in completion ([834cde9](https://github.com/danmartuszewski/export-key/commit/834cde9a4903c5ee6627037cfceb5b2931bbce59))
+* report the version when installed with go install ([3e608c8](https://github.com/danmartuszewski/export-key/commit/3e608c8f3a82811a2ce517463f3df44621c967bd))
+
 ## [1.1.0](https://github.com/danmartuszewski/export-key/compare/v1.0.0...v1.1.0) (2026-02-19)
 
 
