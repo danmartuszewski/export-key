@@ -25,6 +25,7 @@ ek 3                         # export by number
 ek openai                    # fuzzy match by name
 ek .myapp                    # export all keys for a project
 export-key list              # list available keys
+export-key refresh           # refresh the cached key list now
 ```
 
 ## How it works
@@ -176,6 +177,14 @@ Agents will always read `.zshrc` because it's a standard file in a known locatio
 ### 1Password (default)
 
 Uses the `op` CLI. Make sure you have [1Password CLI](https://developer.1password.com/docs/cli) installed and signed in.
+
+Calls to `op` are slow, so export-key keeps them to a minimum:
+
+- The list of item titles and IDs is cached in your user cache directory for up to 7 days. **Secret values are never cached**; they are fetched from 1Password on every export.
+- A list older than 30 seconds is still used right away and refreshed in the background: while the picker is open, or after the export. If your query isn't in it, or you export a whole project, the list is refreshed first.
+- Several keys are fetched in parallel.
+
+If you just added a key and `ek <query>` picks an older match, run `export-key refresh`.
 
 ### Dotenv
 

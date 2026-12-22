@@ -102,11 +102,44 @@ func testItems(count int) []keyitem.KeyItem {
 	for i := 1; i <= count; i++ {
 		envVar := fmt.Sprintf("KEY_%02d", i)
 		items[i-1] = keyitem.KeyItem{
-			Title:   envVar + "-project",
-			EnvVar:  envVar,
+			Title:    envVar + "-project",
+			EnvVar:   envVar,
 			Projects: []string{"project"},
 		}
 	}
 
 	return items
+}
+
+func TestRefreshKeepsCursorSelectionAndFilter(t *testing.T) {
+	m := newModel(keyitem.ParseAll([]string{"AA", "AB", "B"}), "")
+	m = pressRune(t, m, 'A')
+	m.cursor = 1         // AB
+	m.selected[0] = true // AA
+	m.termHeight = 24
+
+	next, _ := m.Update(itemsMsg(keyitem.ParseAll([]string{"NEW", "NEW_A", "AA", "AB", "B"})))
+	m = next.(model)
+
+	if got := m.items[m.filtered[m.cursor]].Title; got != "AB" {
+		t.Errorf("cursor on %q, want AB", got)
+	}
+	if len(m.selected) != 1 || !m.selected[2] {
+		t.Errorf("selected = %v, want only AA (index 2)", m.selected)
+	}
+	if m.filter != "A" || len(m.filtered) != 3 || m.termHeight != 24 {
+		t.Errorf("filter %q with %d matches, height %d", m.filter, len(m.filtered), m.termHeight)
+	}
+}
+
+func TestRefreshToFewerItems(t *testing.T) {
+	m := newModel(testItems(5), "")
+	m.cursor = 4
+	for _, items := range [][]keyitem.KeyItem{testItems(2), nil, testItems(1)} {
+		next, _ := m.Update(itemsMsg(items))
+		m = next.(model)
+		if m.cursor < 0 || m.cursor > max(0, len(items)-1) {
+			t.Errorf("cursor %d out of range for %d items", m.cursor, len(items))
+		}
+	}
 }

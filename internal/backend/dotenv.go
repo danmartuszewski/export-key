@@ -41,6 +41,18 @@ func (d *Dotenv) GetSecret(title string) (string, error) {
 	return val, nil
 }
 
+func (d *Dotenv) GetSecrets(titles []string) ([]string, error) {
+	secrets := make([]string, len(titles))
+	for i, title := range titles {
+		secret, err := d.GetSecret(title)
+		if err != nil {
+			return nil, err
+		}
+		secrets[i] = secret
+	}
+	return secrets, nil
+}
+
 func (d *Dotenv) load() error {
 	if d.entries != nil {
 		return nil
@@ -70,7 +82,7 @@ func (d *Dotenv) loadFile(path string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
@@ -84,7 +96,7 @@ func (d *Dotenv) loadFile(path string) error {
 			continue
 		}
 
-		key = strings.TrimSpace(key)
+		key = strings.TrimSpace(strings.TrimPrefix(key, "export "))
 		val = strings.TrimSpace(val)
 		val = unquote(val)
 

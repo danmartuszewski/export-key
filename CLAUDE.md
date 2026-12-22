@@ -45,7 +45,7 @@ See [README.md](README.md) for user-facing docs (install, usage, key naming, bac
 
 ### Stdout/stderr contract
 
-This is the most important invariant: `select.go` prints `export VAR="value"` to stdout and status messages to stderr. The shell wrapper in `internal/shell/` evals stdout. Breaking this (e.g., printing a log to stdout) will inject garbage into the user's shell.
+This is the most important invariant: `select.go` prints `export VAR="value"` to stdout and status messages to stderr. The shell wrapper in `internal/shell/` evals stdout. Breaking this (e.g., printing a log to stdout) will inject garbage into the user's shell. Values must go through `shell.Quote` and names through `shell.ValidName`, because the output is eval'd.
 
 ### Data flow
 
@@ -53,7 +53,7 @@ This is the most important invariant: `select.go` prints `export VAR="value"` to
 
 ### Backend interface
 
-`backend.Backend` has two methods: `ListItems() ([]string, error)` and `GetSecret(title string) (string, error)`. Implementations: `OnePassword` (shells out to `op` CLI) and `Dotenv` (reads .env files). `registry.go` maps config strings to implementations.
+`backend.Backend` has two methods: `ListItems() ([]string, error)` and `GetSecrets(titles []string) ([]string, error)`. Backends with a slow listing also implement `backend.Cached`, so `select.go` can act on an outdated list and refresh it afterwards. Only titles and IDs may be cached on disk, never secret values. Implementations: `OnePassword` (shells out to `op` CLI) and `Dotenv` (reads .env files). `registry.go` maps config strings to implementations.
 
 ### Key naming parsing
 
