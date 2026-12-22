@@ -40,6 +40,8 @@ A Go binary outputs `export VAR='value'` to stdout. A thin shell function `eval`
 brew install danmartuszewski/tap/export-key
 ```
 
+The binary isn't notarized by Apple, so the cask clears the download quarantine to let macOS run it.
+
 ### Go
 
 ```bash

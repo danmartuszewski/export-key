@@ -62,3 +62,7 @@ This is the most important invariant: `select.go` prints `export VAR='value'` to
 ### Version injection
 
 `Version`, `Commit`, `BuildDate` are package-level vars in `internal/cmd/version.go`, injected via `-ldflags -X` at build time. The Makefile, `.goreleaser.yaml`, and GitHub Actions all use this pattern.
+
+### Releases
+
+Merging the release PR opened by Release Please publishes a release: `release-please.yml` creates the tag and calls `release.yml`, which runs GoReleaser to upload binaries and push the cask to `danmartuszewski/homebrew-tap` with `HOMEBREW_TAP_TOKEN`. To retry a failed release, run `release.yml` manually with the tag.

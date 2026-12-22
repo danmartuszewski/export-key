@@ -33,6 +33,13 @@ homebrew_casks:
       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     homepage: https://github.com/danmartuszewski/export-key
     description: "Export API keys from 1Password or dotenv as environment variables"
+    # Not notarized by Apple: clear the download quarantine so macOS runs it.
+    hooks:
+      post:
+        install: |
+          if OS.mac?
+            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/export-key"]
+          end
 
 changelog:
   sort: asc
