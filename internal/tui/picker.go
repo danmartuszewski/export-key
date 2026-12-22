@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/danmartuszewski/export-key/internal/keyitem"
 )
 
@@ -32,10 +32,7 @@ func RunPicker(items []keyitem.KeyItem, version string, refresh func() ([]keyite
 	m := newModel(items, version)
 	m.refresh = refresh
 
-	p := tea.NewProgram(m,
-		tea.WithOutput(os.Stderr),
-		tea.WithAltScreen(),
-	)
+	p := tea.NewProgram(m, tea.WithOutput(os.Stderr))
 
 	finalModel, err := p.Run()
 	if err != nil {
@@ -152,7 +149,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.termHeight = msg.Height
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		key := msg.String()
 
 		// Always handle these regardless of filter state
@@ -195,7 +192,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 
-		case " ":
+		case "space":
 			// Toggle selection on current item
 			if len(m.filtered) > 0 {
 				idx := m.filtered[m.cursor]
@@ -337,7 +334,28 @@ func fuzzyMatch(pattern, text string) bool {
 	return strings.Contains(text, pattern)
 }
 
-func (m model) View() string {
+func (m model) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	return v
+}
+
+// chromeHeight is the number of lines around the items: header and footer.
+const chromeHeight = 6
+
+// visibleRange returns the part of the filtered items that fits the terminal,
+// keeping the cursor in view.
+func (m model) visibleRange() (start, end int) {
+	n := len(m.filtered)
+	if m.termHeight == 0 {
+		return 0, n
+	}
+	rows := max(1, m.termHeight-chromeHeight)
+	start = max(0, min(m.cursor-rows/2, n-rows))
+	return start, min(n, start+rows)
+}
+
+func (m model) render() string {
 	if m.quitting {
 		return ""
 	}
@@ -368,7 +386,9 @@ func (m model) View() string {
 	b.WriteString("\n\n")
 
 	// Items
-	for i, idx := range m.filtered {
+	start, end := m.visibleRange()
+	for i := start; i < end; i++ {
+		idx := m.filtered[i]
 		item := m.items[idx]
 		isCursor := i == m.cursor
 		isChecked := m.selected[idx]
