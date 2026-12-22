@@ -19,7 +19,7 @@ var completionCmd = &cobra.Command{
 
   # Fish
   export-key completion fish > ~/.config/fish/completions/export-key.fish`,
-	Args:      cobra.ExactArgs(1),
+	Args:      cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
 	ValidArgs: []string{"bash", "zsh", "fish"},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		switch args[0] {
