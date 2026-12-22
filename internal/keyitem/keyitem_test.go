@@ -16,16 +16,16 @@ func TestParse(t *testing.T) {
 		{"GEMINI_API_KEY-projectA", "GEMINI_API_KEY", []string{"projectA"}},
 		{"STRIPE_KEY-web,api", "STRIPE_KEY", []string{"web", "api"}},
 		{"KEY-a,b,c", "KEY", []string{"a", "b", "c"}},
-		{"KEY-", "KEY", nil},              // trailing dash, no projects
+		{"KEY-", "KEY", nil},                  // trailing dash, no projects
 		{"-project", "", []string{"project"}}, // leading dash, empty env var
-		{"SIMPLE", "SIMPLE", nil},         // no dash at all
-		{"A-B", "A", []string{"B"}},       // minimal
-		{"", "", nil},                     // empty string
+		{"SIMPLE", "SIMPLE", nil},             // no dash at all
+		{"A-B", "A", []string{"B"}},           // minimal
+		{"", "", nil},                         // empty string
 		{"NO_DASH_HERE", "NO_DASH_HERE", nil},
 		{"AWS_ACCESS_KEY-infra", "AWS_ACCESS_KEY", []string{"infra"}},
-		{"KEY-a,,b", "KEY", []string{"a", "b"}},       // empty segment ignored
-		{"KEY-a, b", "KEY", []string{"a", "b"}},       // whitespace trimmed
-		{"KEY-,", "KEY", nil},                         // only commas, no projects
+		{"KEY-a,,b", "KEY", []string{"a", "b"}}, // empty segment ignored
+		{"KEY-a, b", "KEY", []string{"a", "b"}}, // whitespace trimmed
+		{"KEY-,", "KEY", nil},                   // only commas, no projects
 	}
 
 	for _, tt := range tests {
