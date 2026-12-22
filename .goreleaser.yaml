@@ -36,10 +36,14 @@ homebrew_casks:
     # Not notarized by Apple: clear the download quarantine so macOS runs it.
     hooks:
       post:
-        install: |
-          if OS.mac?
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/export-key"]
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/export-key"]
           end
+
+release:
+  # Lets a release that failed halfway be retried.
+  replace_existing_artifacts: true
 
 changelog:
   sort: asc
