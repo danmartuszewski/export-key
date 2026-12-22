@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"fmt"
+	"runtime/debug"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -21,5 +23,9 @@ var versionCmd = &cobra.Command{
 }
 
 func init() {
+	// "go install" doesn't set the variables, but records the module version.
+	if info, ok := debug.ReadBuildInfo(); ok && Version == "dev" && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		Version = strings.TrimPrefix(info.Main.Version, "v")
+	}
 	rootCmd.AddCommand(versionCmd)
 }
