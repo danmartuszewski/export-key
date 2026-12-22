@@ -9,6 +9,7 @@ import (
 	"github.com/danmartuszewski/export-key/internal/backend"
 	"github.com/danmartuszewski/export-key/internal/config"
 	"github.com/danmartuszewski/export-key/internal/keyitem"
+	"github.com/danmartuszewski/export-key/internal/shell"
 	"github.com/danmartuszewski/export-key/internal/tui"
 	"github.com/spf13/cobra"
 )
@@ -112,7 +113,7 @@ func exportSingle(b backend.Backend, item keyitem.KeyItem) error {
 	}
 
 	// Output the export statement to stdout for eval
-	fmt.Printf("export %s=%q\n", item.EnvVar, secret)
+	fmt.Printf("export %s=%s\n", item.EnvVar, shell.Quote(secret))
 
 	// Feedback on stderr so user sees it but it doesn't get eval'd
 	if item.HasProject() {
@@ -132,7 +133,7 @@ func exportMultiple(b backend.Backend, items []keyitem.KeyItem) error {
 			return fmt.Errorf("fetching %s: %w", item.EnvVar, err)
 		}
 
-		fmt.Printf("export %s=%q\n", item.EnvVar, secret)
+		fmt.Printf("export %s=%s\n", item.EnvVar, shell.Quote(secret))
 		exported = append(exported, item.EnvVar)
 	}
 
@@ -155,7 +156,7 @@ func exportProject(b backend.Backend, items []keyitem.KeyItem, project string) e
 			return fmt.Errorf("fetching %s: %w", item.EnvVar, err)
 		}
 
-		fmt.Printf("export %s=%q\n", item.EnvVar, secret)
+		fmt.Printf("export %s=%s\n", item.EnvVar, shell.Quote(secret))
 		exported = append(exported, item.EnvVar)
 	}
 
