@@ -58,7 +58,7 @@ eval "$(export-key init bash)"    # ~/.bashrc
 export-key init fish | source     # ~/.config/fish/config.fish
 ```
 
-This defines the `ek` function, which wraps `export-key select`. It returns a non-zero exit code when an export fails, so `ek KEY && command` is safe.
+This defines the `ek` function, which wraps `export-key select`. It returns a non-zero exit code when an export fails or you cancel the picker, so `ek KEY && command` is safe.
 
 ### Picker
 
@@ -192,10 +192,10 @@ Uses the `op` CLI. Make sure you have [1Password CLI](https://developer.1passwor
 Calls to `op` are slow, so export-key keeps them to a minimum:
 
 - The list of item titles is cached in your user cache directory for up to 7 days. **Secret values are never cached**; they are fetched from 1Password on every export.
-- A list older than 30 seconds is still used right away and refreshed in the background: while the picker is open, or after the export. If your query isn't in it, or you export a whole project, the list is refreshed first.
+- A list older than 30 seconds is still used right away and refreshed in the background: while the picker is open, or after the export. The list is refreshed first if your query isn't in it, if you name a variable and only a project variant such as `KEY-myapp` is listed, or if you export a whole project.
 - Several keys are fetched in parallel.
 
-If you just added or renamed a key and it isn't picked up, run `export-key refresh`.
+If you just added or renamed a key and part of its name also matches another key, run `export-key refresh` first.
 
 ### Dotenv
 

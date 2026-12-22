@@ -22,6 +22,7 @@ var selectCmd = &cobra.Command{
 	Use:   "select [query|number|.project]",
 	Short: "Select and export an API key",
 	Long:  "Select a key interactively or by query/number. Use .project to export all keys for a project.\nOutput is eval'd by the shell wrapper.",
+	Args:  cobra.MaximumNArgs(1),
 	RunE:  runSelect,
 }
 
@@ -68,7 +69,7 @@ func runSelect(cmd *cobra.Command, args []string) error {
 
 	if len(args) == 1 {
 		matches, err := match(items, args[0])
-		if stale && (err != nil || len(matches) == 0) {
+		if stale && (err != nil || len(matches) == 0 || onlyProjectVariant(matches, args[0])) {
 			// The key may be newer than the cached listing.
 			titles, refreshErr := b.ListItems()
 			if refreshErr != nil {
@@ -83,7 +84,9 @@ func runSelect(cmd *cobra.Command, args []string) error {
 
 		if len(matches) == 1 {
 			if err := export(b, matches, ""); err != nil {
-				if !stale || !errors.Is(err, backend.ErrNotFound) {
+				_, numErr := strconv.Atoi(args[0])
+				if !stale || numErr == nil || !errors.Is(err, backend.ErrNotFound) {
+					// A number may mean another key in a new listing.
 					return err
 				}
 				// The key was renamed or deleted since the listing was cached.
@@ -146,6 +149,13 @@ func match(items []keyitem.KeyItem, arg string) ([]keyitem.KeyItem, error) {
 	return matches, nil
 }
 
+// onlyProjectVariant reports whether arg names the env var of the single match
+// but not its full title: FOO matching only FOO-app. A plain FOO, which would be
+// the better match, may exist by now.
+func onlyProjectVariant(matches []keyitem.KeyItem, arg string) bool {
+	return len(matches) == 1 && strings.EqualFold(matches[0].EnvVar, arg) && !strings.EqualFold(matches[0].Title, arg)
+}
+
 // pick lets the user choose from items and exports the choice. An outdated
 // listing is refreshed while the picker is open.
 func pick(b backend.Backend, items []keyitem.KeyItem, args []string, stale bool) error {
@@ -174,7 +184,8 @@ func pick(b backend.Backend, items []keyitem.KeyItem, args []string, stale bool)
 		return fmt.Errorf("%s, and the picker can't open: %w", pickReason(items, args), err)
 	}
 	if result.Canceled {
-		return nil
+		// An error, so that "ek KEY && command" doesn't run without the key.
+		return errors.New("canceled, nothing exported")
 	}
 
 	chosen := result.Items

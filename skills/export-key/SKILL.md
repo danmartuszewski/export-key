@@ -70,4 +70,4 @@ Without a terminal, `ek` exits non-zero and says why on stderr:
 - **No key matches:** if the user says they just added or renamed it, run `export-key refresh` (it updates the cached list of key names, never values) and try once more. Otherwise don't guess at alternative names: tell the user the key wasn't found and ask whether they want to add it to their backend.
 - **Several keys match:** run `export-key list 2>&1` and use the number of the right one, e.g. `ek 3`. Ask the user if it isn't clear which one they mean.
 
-In a terminal, `ek` opens an interactive picker in both cases, and exits with 0 if it is cancelled. Check that the variable is set.
+In a terminal, `ek` opens an interactive picker in both cases. Cancelling it exits non-zero.

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danmartuszewski/export-key/internal/backend"
 	"github.com/danmartuszewski/export-key/internal/keyitem"
 )
 
@@ -106,6 +107,8 @@ func TestSelectWithStaleListing(t *testing.T) {
 		{"title taken over by a new item", "FOO v1\n", "FOO-old v1\nFOO v2\n", "FOO", "export FOO='v2'\n", 1},
 		{"renamed", "FOO-a v1\n", "FOO-b v2\n", "FOO", "export FOO='v2'\n", 0},
 		{"added", "BAR v1\n", "BAR v1\nFOO v2\n", "FOO", "export FOO='v2'\n", 0},
+		{"full title given", "FOO-app v1\n", "FOO-app v1\nFOO v2\n", "FOO-app", "export FOO='v1'\n", 1},
+		{"project variant is still the only match", "FOO-app v1\n", "FOO-app v1\n", "FOO", "export FOO='v1'\n", 0},
 		{"project", "FOO-app v1\n", "FOO-app v1\nBAR-app v2\n", ".app", "export FOO='v1'\nexport BAR='v2'\n", 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -125,9 +128,24 @@ func TestSelectWithStaleListing(t *testing.T) {
 }
 
 func TestSelectDeletedKeyFails(t *testing.T) {
-	staleVault(t, "FOO v1\nBAR v2\n", "BAR v2\n")
-	if out, err := selectOutput(t, "FOO"); err == nil || out != "" {
-		t.Errorf("got output %q and error %v, want only an error", out, err)
+	for _, query := range []string{"FOO", "1"} {
+		staleVault(t, "FOO v1\nBAR v2\n", "BAR v2\n")
+		if out, err := selectOutput(t, query); err == nil || out != "" {
+			t.Errorf("%s: got output %q and error %v, want only an error", query, out, err)
+		}
+	}
+}
+
+func TestSelectAsksWhenPlainKeyWasAdded(t *testing.T) {
+	staleVault(t, "FOO-app v1\n", "FOO-app v1\nFOO v2\n")
+	b := backend.NewOnePassword("CLI", "credential")
+	items, stale, err := loadItems(b)
+	if err != nil || !stale {
+		t.Fatalf("stale=%v err=%v, want a stale listing", stale, err)
+	}
+	matches, err := match(items, "foo")
+	if err != nil || !onlyProjectVariant(matches, "foo") {
+		t.Errorf("FOO matching only %v should need a new listing", matches)
 	}
 }
 
