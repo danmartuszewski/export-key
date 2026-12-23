@@ -30,7 +30,10 @@ homebrew_casks:
     repository:
       owner: danmartuszewski
       name: homebrew-tap
-      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+      # Pushed over SSH with a deploy key that can only write to the tap.
+      git:
+        url: git@github.com:danmartuszewski/homebrew-tap.git
+        private_key: "{{ .Env.HOMEBREW_TAP_DEPLOY_KEY }}"
     homepage: https://github.com/danmartuszewski/export-key
     description: "Export API keys from 1Password or dotenv as environment variables"
     # Not notarized by Apple: clear the download quarantine so macOS runs it.

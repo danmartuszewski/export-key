@@ -65,4 +65,4 @@ This is the most important invariant: `select.go` prints `export VAR='value'` to
 
 ### Releases
 
-Merging the release PR opened by Release Please publishes a release: `release-please.yml` creates the tag and calls `release.yml`, which runs GoReleaser to upload binaries and push the cask to `danmartuszewski/homebrew-tap` with `HOMEBREW_TAP_TOKEN`. To retry a failed release, run `release.yml` manually with the tag.
+Merging the release PR opened by Release Please publishes a release: `release-please.yml` creates the tag and calls `release.yml`, which runs GoReleaser to upload binaries and push the cask to `danmartuszewski/homebrew-tap` with `HOMEBREW_TAP_DEPLOY_KEY`, the private half of the "export-key releases" deploy key on that repo. To retry a failed release, run `release.yml` manually with the tag.
