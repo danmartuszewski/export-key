@@ -1,12 +1,15 @@
 package backend
 
 import (
+	"bufio"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func writeTempEnv(t *testing.T, content string) string {
+func writeTempEnv(t testing.TB, content string) string {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, ".env")
@@ -14,6 +17,29 @@ func writeTempEnv(t *testing.T, content string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func BenchmarkDotenv(b *testing.B) {
+	for _, n := range []int{32, 4096} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			var data strings.Builder
+			for i := range n {
+				fmt.Fprintf(&data, "export KEY_%d-project=\"dummy-value-%d\"\n", i, i)
+			}
+			paths := []string{writeTempEnv(b, data.String())}
+			b.ReportAllocs()
+			for b.Loop() {
+				d := NewDotenv(paths)
+				items, err := d.ListItems()
+				if err != nil || len(items) != n {
+					b.Fatalf("got %d items: %v", len(items), err)
+				}
+				if _, err := d.GetSecrets(items[:1]); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }
 
 func TestDotenvListItems(t *testing.T) {
@@ -113,9 +139,25 @@ KEY_B=b
 
 func TestDotenvMissingFile(t *testing.T) {
 	d := NewDotenv([]string{"/nonexistent/.env"})
-	_, err := d.ListItems()
-	if err == nil {
-		t.Error("expected error for missing file with no keys")
+	for range 2 {
+		if _, err := d.ListItems(); err == nil {
+			t.Error("expected error for missing file with no keys")
+		}
+	}
+}
+
+func TestDotenvReadFailureDoesNotCachePartialResults(t *testing.T) {
+	first := writeTempEnv(t, "KEY=original\n")
+	other := writeTempEnv(t, "KEY="+strings.Repeat("x", bufio.MaxScanTokenSize))
+	d := NewDotenv([]string{first, other})
+	if _, err := d.ListItems(); err == nil {
+		t.Fatal("expected an error for an oversized line")
+	}
+	if err := os.WriteFile(other, []byte("KEY=replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := d.GetSecret("KEY"); err != nil || got != "replacement" {
+		t.Fatalf("got %q, %v after retry", got, err)
 	}
 }
 

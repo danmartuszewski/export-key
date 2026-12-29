@@ -1,12 +1,15 @@
 package cmd
 
 import (
+	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/danmartuszewski/export-key/internal/backend"
 	"github.com/danmartuszewski/export-key/internal/config"
@@ -55,35 +58,35 @@ func runSelect(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		items := keyitem.FilterByProject(keyitem.ParseAll(titles), project)
+		items := keyitem.ParseProject(titles, project)
 		if len(items) == 0 {
 			return fmt.Errorf("no keys found for project %q", project)
 		}
 		return export(b, items, " for project "+project)
 	}
 
-	items, stale, err := loadItems(b)
+	titles, stale, err := loadTitles(b)
 	if err != nil {
 		return err
 	}
 
 	if len(args) == 1 {
-		matches, err := match(items, args[0])
+		matches, err := match(titles, args[0])
 		if stale && (err != nil || len(matches) == 0 || onlyProjectVariant(matches, args[0])) {
 			// The key may be newer than the cached listing.
-			titles, refreshErr := b.ListItems()
-			if refreshErr != nil {
-				return refreshErr
+			titles, err = b.ListItems()
+			if err != nil {
+				return err
 			}
-			items, stale = keyitem.ParseAll(titles), false
-			matches, err = match(items, args[0])
+			stale = false
+			matches, err = match(titles, args[0])
 		}
 		if err != nil {
 			return err
 		}
 
 		if len(matches) == 1 {
-			if err := export(b, matches, ""); err != nil {
+			if err := export(b, keyitem.ParseAll(matches), ""); err != nil {
 				_, numErr := strconv.Atoi(args[0])
 				if !stale || numErr == nil || !errors.Is(err, backend.ErrNotFound) {
 					// A number may mean another key in a new listing.
@@ -94,11 +97,11 @@ func runSelect(cmd *cobra.Command, args []string) error {
 				if refreshErr != nil {
 					return refreshErr
 				}
-				matches, matchErr := match(keyitem.ParseAll(titles), args[0])
+				matches, matchErr := match(titles, args[0])
 				if matchErr != nil || len(matches) != 1 {
 					return err
 				}
-				return export(b, matches, "")
+				return export(b, keyitem.ParseAll(matches), "")
 			}
 			if stale {
 				refreshInBackground()
@@ -106,59 +109,79 @@ func runSelect(cmd *cobra.Command, args []string) error {
 			return nil
 		}
 		if len(matches) > 1 {
-			items = matches
+			titles = matches
 		}
 		// If no matches, fall through to show all items in picker
 	}
 
-	return pick(b, items, args, stale)
+	return pick(b, titles, args, stale)
 }
 
-// loadItems returns the items to choose from. If only an outdated listing is
-// available it is returned right away, with stale set.
-func loadItems(b backend.Backend) (items []keyitem.KeyItem, stale bool, err error) {
+// loadTitles accepts an outdated listing. Defer parsing project tags until
+// we know which titles will be exported or displayed.
+func loadTitles(b backend.Backend) (titles []string, stale bool, err error) {
 	if c, ok := b.(backend.Cached); ok {
 		if titles, fresh, ok := c.CachedItems(); ok {
-			return keyitem.ParseAll(titles), !fresh, nil
+			return titles, !fresh, nil
 		}
+		titles, err = c.Refresh()
+		return titles, false, err
 	}
-	titles, err := b.ListItems()
-	if err != nil {
-		return nil, false, err
-	}
-	return keyitem.ParseAll(titles), false, nil
+	titles, err = b.ListItems()
+	return titles, false, err
 }
 
-// match returns the items selected by arg: a 1-based number or a text query.
-func match(items []keyitem.KeyItem, arg string) ([]keyitem.KeyItem, error) {
+// match returns the titles selected by arg: a 1-based number or a text query.
+func match(titles []string, arg string) ([]string, error) {
 	if num, err := strconv.Atoi(arg); err == nil {
-		if num < 1 || num > len(items) {
-			return nil, fmt.Errorf("number %d out of range (1-%d)", num, len(items))
+		if num < 1 || num > len(titles) {
+			return nil, fmt.Errorf("number %d out of range (1-%d)", num, len(titles))
 		}
-		return items[num-1 : num], nil
+		return titles[num-1 : num], nil
 	}
 
-	query := strings.ToLower(arg)
-	var matches []keyitem.KeyItem
-	for _, item := range items {
+	query := []byte(strings.ToLower(arg))
+	var matches []string
+	scratch := make([]byte, 0, 64)
+	for _, title := range titles {
 		// The title starts with the env var name, so it covers both.
-		if strings.Contains(strings.ToLower(item.Title), query) {
-			matches = append(matches, item)
+		scratch = lowerTitle(scratch[:0], title)
+		if bytes.Contains(scratch, query) {
+			matches = append(matches, title)
 		}
 	}
 	return matches, nil
 }
 
+// Reuse a buffer across ASCII titles instead of allocating a lowercase
+// copy for each key. Use the standard Unicode mapping for other titles.
+func lowerTitle(dst []byte, title string) []byte {
+	for i := 0; i < len(title); i++ {
+		c := title[i]
+		if c >= utf8.RuneSelf {
+			return append(dst, strings.ToLower(title[i:])...)
+		}
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		dst = append(dst, c)
+	}
+	return dst
+}
+
 // onlyProjectVariant reports whether arg names the env var of the single match
 // but not its full title: FOO matching only FOO-app. A plain FOO, which would be
 // the better match, may exist by now.
-func onlyProjectVariant(matches []keyitem.KeyItem, arg string) bool {
-	return len(matches) == 1 && strings.EqualFold(matches[0].EnvVar, arg) && !strings.EqualFold(matches[0].Title, arg)
+func onlyProjectVariant(matches []string, arg string) bool {
+	if len(matches) != 1 || strings.EqualFold(matches[0], arg) {
+		return false
+	}
+	return strings.EqualFold(keyitem.Parse(matches[0]).EnvVar, arg)
 }
 
 // pick lets the user choose from items and exports the choice. An outdated
 // listing is refreshed while the picker is open.
-func pick(b backend.Backend, items []keyitem.KeyItem, args []string, stale bool) error {
+func pick(b backend.Backend, titles []string, args []string, stale bool) error {
 	var refresh func() ([]keyitem.KeyItem, error)
 	var refreshed atomic.Bool
 	if c, ok := b.(backend.Cached); ok && stale {
@@ -168,20 +191,19 @@ func pick(b backend.Backend, items []keyitem.KeyItem, args []string, stale bool)
 				return nil, err
 			}
 			refreshed.Store(true)
-			all := keyitem.ParseAll(titles)
 			if len(args) == 1 {
-				if matches, err := match(all, args[0]); err == nil && len(matches) > 0 {
-					return matches, nil
+				if matches, err := match(titles, args[0]); err == nil && len(matches) > 0 {
+					titles = matches
 				}
 			}
-			return all, nil
+			return keyitem.ParseAll(titles), nil
 		}
 	}
 
-	result, err := tui.RunPicker(items, "v"+Version, refresh)
+	result, err := tui.RunPicker(keyitem.ParseAll(titles), "v"+Version, refresh)
 	if err != nil {
 		// Typically there is no terminal, so say why a picker was needed.
-		return fmt.Errorf("%s, and the picker can't open: %w", pickReason(items, args), err)
+		return fmt.Errorf("%s, and the picker can't open: %w", pickReason(titles, args), err)
 	}
 	if result.Canceled {
 		// An error, so that "ek KEY && command" doesn't run without the key.
@@ -200,56 +222,71 @@ func pick(b backend.Backend, items []keyitem.KeyItem, args []string, stale bool)
 }
 
 // pickReason says why the arguments don't identify a single key.
-func pickReason(items []keyitem.KeyItem, args []string) string {
+func pickReason(titles []string, args []string) string {
 	if len(args) != 1 {
 		return "no single key given"
 	}
-	matches, _ := match(items, args[0])
+	matches, _ := match(titles, args[0])
 	if len(matches) == 0 {
 		return fmt.Sprintf("no key matches %q", args[0])
 	}
-	titles := make([]string, len(matches))
-	for i, item := range matches {
-		titles[i] = item.Title
-	}
-	return fmt.Sprintf("%d keys match %q (%s)", len(matches), args[0], strings.Join(titles, ", "))
+	return fmt.Sprintf("%d keys match %q (%s)", len(matches), args[0], strings.Join(matches, ", "))
 }
 
 // export fetches the secrets and prints export statements to stdout for eval.
 // Feedback goes to stderr so the user sees it but it doesn't get eval'd.
 func export(b backend.Backend, items []keyitem.KeyItem, suffix string) error {
-	var valid []keyitem.KeyItem
-	var titles []string
+	titles := make([]string, 0, len(items))
+	names := make([]string, 0, len(items))
+	var first keyitem.KeyItem
 	for _, item := range items {
 		if !shell.ValidName(item.EnvVar) {
 			fmt.Fprintf(os.Stderr, "Skipping %q: %q is not a valid environment variable name\n", item.Title, item.EnvVar)
 			continue
 		}
-		valid = append(valid, item)
+		if len(titles) == 0 {
+			first = item
+		}
 		titles = append(titles, item.Title)
+		names = append(names, item.EnvVar)
 	}
-	if len(valid) == 0 {
+	if len(titles) == 0 {
 		return errors.New("nothing to export")
 	}
-	items = valid
 
 	secrets, err := b.GetSecrets(titles)
 	if err != nil {
 		return err
 	}
-
-	for i, item := range items {
-		fmt.Printf("export %s=%s\n", item.EnvVar, shell.Quote(secrets[i]))
+	if err := writeExports(names, secrets); err != nil {
+		return err
 	}
 
 	switch {
-	case len(items) > 1 || suffix != "":
-		fmt.Fprintf(os.Stderr, "Exported %d keys%s: %s\n",
-			len(items), suffix, strings.Join(keyitem.EnvVarNames(items), ", "))
-	case items[0].HasProject():
-		fmt.Fprintf(os.Stderr, "Exported %s [%s]\n", items[0].EnvVar, items[0].ProjectString())
+	case len(names) > 1 || suffix != "":
+		fmt.Fprintf(os.Stderr, "Exported %d keys%s: %s\n", len(names), suffix, strings.Join(names, ", "))
+	case first.HasProject():
+		fmt.Fprintf(os.Stderr, "Exported %s [%s]\n", first.EnvVar, first.ProjectString())
 	default:
-		fmt.Fprintf(os.Stderr, "Exported %s\n", items[0].EnvVar)
+		fmt.Fprintf(os.Stderr, "Exported %s\n", first.EnvVar)
 	}
 	return nil
+}
+
+// Buffer batches so the shell pipe doesn't need a write per key. A single
+// export already fits in one write and doesn't need a buffer.
+func writeExports(names, secrets []string) error {
+	if len(names) == 1 {
+		_, err := fmt.Fprintf(os.Stdout, "export %s=%s\n", names[0], shell.Quote(secrets[0]))
+		return err
+	}
+	out := bufio.NewWriter(os.Stdout)
+	for i, name := range names {
+		_, _ = out.WriteString("export ")
+		_, _ = out.WriteString(name)
+		_ = out.WriteByte('=')
+		_, _ = out.WriteString(shell.Quote(secrets[i]))
+		_ = out.WriteByte('\n')
+	}
+	return out.Flush()
 }

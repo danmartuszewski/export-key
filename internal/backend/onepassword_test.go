@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,7 +12,7 @@ import (
 
 // fakeOp puts an op script with the given body first in PATH and isolates the
 // cache. The script logs its arguments to $EK_TEST_DIR/log.
-func fakeOp(t *testing.T, body string) (op *OnePassword, dir string) {
+func fakeOp(t testing.TB, body string) (op *OnePassword, dir string) {
 	t.Helper()
 	dir = t.TempDir()
 	script := "#!/bin/sh\necho \"$*\" >> \"$EK_TEST_DIR/log\"\n" + body
@@ -24,6 +25,36 @@ func fakeOp(t *testing.T, body string) (op *OnePassword, dir string) {
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
 	t.Setenv("OP_ACCOUNT", "")
 	return NewOnePassword("CLI", "credential"), dir
+}
+
+func BenchmarkOnePasswordCachedItems(b *testing.B) {
+	for _, n := range []int{32, 4096} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			op, _ := fakeOp(b, "exit 1\n")
+			titles := make([]string, n)
+			for i := range titles {
+				titles[i] = fmt.Sprintf("KEY_%d-project", i)
+			}
+			op.writeCache(titles)
+			b.ReportAllocs()
+			for b.Loop() {
+				got, _, ok := op.CachedItems()
+				if !ok || len(got) != n {
+					b.Fatalf("cache returned %d titles", len(got))
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkParseFields(b *testing.B) {
+	data := []byte(`{"id":"credential","value":"dummy-value"}`)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := parseFields(data); err != nil {
+			b.Fatal(err)
+		}
+	}
 }
 
 func calls(t *testing.T, dir string) []string {
@@ -96,16 +127,59 @@ func TestOnePasswordCacheAge(t *testing.T) {
 	}
 }
 
-func TestOnePasswordIgnoresOldCacheFormat(t *testing.T) {
+func TestOnePasswordIgnoresInvalidCache(t *testing.T) {
 	op, _ := fakeOp(t, listAndEcho)
 	if err := os.MkdirAll(filepath.Dir(op.cachePath()), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(op.cachePath(), []byte(`[{"id":"id1","title":"OLD"}]`), 0600); err != nil {
-		t.Fatal(err)
+	for _, invalid := range []string{`[{"id":"id1","title":"OLD"}]`, `["partial",`, `["title"] trailing`} {
+		if err := os.WriteFile(op.cachePath(), []byte(invalid), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok := op.CachedItems(); ok {
+			t.Errorf("cache %s should be ignored", invalid)
+		}
 	}
-	if _, _, ok := op.CachedItems(); ok {
-		t.Error("cache of titles with IDs should be ignored")
+}
+
+func TestOnePasswordCachedEscapedTitles(t *testing.T) {
+	op, _ := fakeOp(t, "exit 1\n")
+	want := []string{"", `TITLE-"a","b"`, "KEY-a,☕", "A\nB"}
+	op.writeCache(want)
+	got, fresh, ok := op.CachedItems()
+	if !ok || !fresh || !slices.Equal(got, want) {
+		t.Fatalf("got %q, fresh=%v, ok=%v", got, fresh, ok)
+	}
+}
+
+func TestOnePasswordCacheGrowsBeyondInitialCapacity(t *testing.T) {
+	op, _ := fakeOp(t, "exit 1\n")
+	want := make([]string, 9000)
+	title := strings.Repeat("x", 128)
+	for i := range want {
+		want[i] = title
+	}
+	op.writeCache(want)
+	got, _, ok := op.CachedItems()
+	if !ok || !slices.Equal(got, want) {
+		t.Fatalf("got %d titles, want %d", len(got), len(want))
+	}
+}
+
+func TestOnePasswordDeduplicatesWithinEachBatch(t *testing.T) {
+	op, dir := fakeOp(t, listAndEcho)
+	for range 2 {
+		got, err := op.GetSecrets([]string{"A", "B", "A", "B"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"secret-A", "secret-B", "secret-A", "secret-B"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+	if n := len(calls(t, dir)); n != 4 {
+		t.Errorf("got %d calls, want two per batch", n)
 	}
 }
 
@@ -214,6 +288,7 @@ func TestOnePasswordStopsWhenFirstFails(t *testing.T) {
 func TestParseFields(t *testing.T) {
 	for in, want := range map[string]string{
 		`{"id":"credential","value":"a\"b,c\nd\n"}`: "a\"b,c\nd",
+		"\n \t" + `{"value":"  dummy "}`:            "dummy",
 		`[{"value":"user"},{"value":"pass"}]`:       "user,pass",
 	} {
 		got, err := parseFields([]byte(in))
@@ -221,7 +296,9 @@ func TestParseFields(t *testing.T) {
 			t.Errorf("parseFields(%s) = %q, %v, want %q", in, got, err, want)
 		}
 	}
-	if _, err := parseFields([]byte("s3cret")); err == nil || strings.Contains(err.Error(), "s3") {
-		t.Errorf("got error %v, want one that does not quote the output", err)
+	for _, invalid := range []string{"", "s3cret", `{"value":s3cret}`, `[{"value":s3cret}]`} {
+		if _, err := parseFields([]byte(invalid)); err == nil || strings.Contains(err.Error(), "s3") {
+			t.Errorf("got error %v, want one that does not quote the output", err)
+		}
 	}
 }

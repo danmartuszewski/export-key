@@ -2,6 +2,7 @@ package shell
 
 import (
 	"os/exec"
+	"strings"
 	"testing"
 )
 
@@ -33,6 +34,27 @@ func TestValidName(t *testing.T) {
 	} {
 		if got := ValidName(name); got != want {
 			t.Errorf("ValidName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func BenchmarkQuote(b *testing.B) {
+	for _, input := range []string{"plain-value-123456", "quoted'with\\escapes"} {
+		b.Run(input, func(b *testing.B) {
+			for b.Loop() {
+				Quote(input)
+			}
+		})
+	}
+}
+
+func TestValidNameAcceptsOnlyASCIIIdentifiers(t *testing.T) {
+	const initial = "_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	const rest = initial + "0123456789"
+	for i := range 256 {
+		c := string([]byte{byte(i)})
+		if ValidName(c+"Z") != strings.Contains(initial, c) || ValidName("A"+c) != strings.Contains(rest, c) {
+			t.Errorf("unexpected identifier check for byte %#x", i)
 		}
 	}
 }

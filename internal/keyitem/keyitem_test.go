@@ -92,20 +92,20 @@ func TestParseAllEmpty(t *testing.T) {
 	}
 }
 
-func TestFilterByProject(t *testing.T) {
-	items := ParseAll([]string{
+func TestParseProject(t *testing.T) {
+	titles := []string{
 		"OPENAI_API_KEY-myapp",
 		"STRIPE_KEY-myapp",
 		"AWS_KEY",
 		"GEMINI_API_KEY-infra",
 		"DB_URL-myapp",
 		"SHARED_KEY-myapp,infra",
-	})
+	}
 
 	t.Run("existing project", func(t *testing.T) {
-		filtered := FilterByProject(items, "myapp")
+		filtered := ParseProject(titles, "myapp")
 		if len(filtered) != 4 { // 3 single + 1 shared
-			t.Fatalf("FilterByProject(myapp) returned %d items, want 4", len(filtered))
+			t.Fatalf("ParseProject(myapp) returned %d items, want 4", len(filtered))
 		}
 		envs := EnvVarNames(filtered)
 		want := []string{"OPENAI_API_KEY", "STRIPE_KEY", "DB_URL", "SHARED_KEY"}
@@ -117,23 +117,23 @@ func TestFilterByProject(t *testing.T) {
 	})
 
 	t.Run("single match", func(t *testing.T) {
-		filtered := FilterByProject(items, "infra")
+		filtered := ParseProject(titles, "infra")
 		if len(filtered) != 2 { // GEMINI + SHARED
-			t.Fatalf("FilterByProject(infra) returned %d items, want 2", len(filtered))
+			t.Fatalf("ParseProject(infra) returned %d items, want 2", len(filtered))
 		}
 	})
 
 	t.Run("no match", func(t *testing.T) {
-		filtered := FilterByProject(items, "nonexistent")
+		filtered := ParseProject(titles, "nonexistent")
 		if len(filtered) != 0 {
-			t.Errorf("FilterByProject(nonexistent) returned %d items, want 0", len(filtered))
+			t.Errorf("ParseProject(nonexistent) returned %d items, want 0", len(filtered))
 		}
 	})
 
 	t.Run("empty project matches no-project items", func(t *testing.T) {
-		filtered := FilterByProject(items, "")
+		filtered := ParseProject(titles, "")
 		if len(filtered) != 1 {
-			t.Fatalf("FilterByProject('') returned %d items, want 1", len(filtered))
+			t.Fatalf("ParseProject('') returned %d items, want 1", len(filtered))
 		}
 		if filtered[0].EnvVar != "AWS_KEY" {
 			t.Errorf("got %q, want AWS_KEY", filtered[0].EnvVar)
@@ -153,5 +153,27 @@ func TestEnvVarNames(t *testing.T) {
 		if names[i] != w {
 			t.Errorf("names[%d] = %q, want %q", i, names[i], w)
 		}
+	}
+}
+
+func BenchmarkParseAll(b *testing.B) {
+	titles := make([]string, 1000)
+	for i := range titles {
+		titles[i] = []string{"KEY", "KEY-app", "KEY-web,api", "KEY-app, db, misc"}[i%4]
+	}
+	for b.Loop() {
+		ParseAll(titles)
+	}
+}
+
+func TestParseAllProjectsAreIndependent(t *testing.T) {
+	titles := []string{"A-one, two,,", "B-, ,", "C-three", "D", "E-four, five"}
+	items := ParseAll(titles)
+	for i, title := range titles {
+		want := Parse(title)
+		if got := items[i]; got.Title != want.Title || got.EnvVar != want.EnvVar || !slices.Equal(got.Projects, want.Projects) {
+			t.Fatalf("item %d = %+v, want %+v", i, got, want)
+		}
+		items[i].Projects = append(items[i].Projects, "extra")
 	}
 }

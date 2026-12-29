@@ -30,51 +30,55 @@ func (k KeyItem) ProjectString() string {
 // Convention: everything before the first "-" is the env var name,
 // everything after is comma-separated project names.
 func Parse(title string) KeyItem {
-	item := KeyItem{Title: title}
+	return parse(title, nil)
+}
 
-	idx := strings.Index(title, "-")
-	if idx == -1 {
-		item.EnvVar = title
-		return item
-	}
-
-	item.EnvVar = title[:idx]
-	raw := title[idx+1:]
+func parse(title string, projects []string) KeyItem {
+	env, raw, _ := strings.Cut(title, "-")
+	item := KeyItem{Title: title, EnvVar: env}
 	if raw == "" {
 		return item
 	}
 
-	parts := strings.Split(raw, ",")
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			item.Projects = append(item.Projects, p)
+	for part := range strings.SplitSeq(raw, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			projects = append(projects, p)
 		}
 	}
-
+	if n := len(projects); n > 0 {
+		// Appending to one item must never overwrite the next item's tags.
+		item.Projects = projects[:n:n]
+	}
 	return item
 }
 
 // ParseAll creates KeyItems from a slice of raw titles.
 func ParseAll(titles []string) []KeyItem {
+	// Reserve the tags together instead of allocating a slice per title.
+	n := 0
+	for _, title := range titles {
+		if _, raw, _ := strings.Cut(title, "-"); raw != "" {
+			n += 1 + strings.Count(raw, ",")
+		}
+	}
+	projects := make([]string, n)
 	items := make([]KeyItem, len(titles))
 	for i, t := range titles {
-		items[i] = Parse(t)
+		items[i] = parse(t, projects[:0])
+		projects = projects[len(items[i].Projects):]
 	}
 	return items
 }
 
-// FilterByProject returns items that belong to the given project.
-func FilterByProject(items []KeyItem, project string) []KeyItem {
-	var filtered []KeyItem
-	for _, item := range items {
-		if project == "" && !item.HasProject() {
-			filtered = append(filtered, item)
-		} else if slices.Contains(item.Projects, project) {
-			filtered = append(filtered, item)
+// ParseProject filters the freshly parsed items in place, keeping title order.
+// An empty project selects untagged keys.
+func ParseProject(titles []string, project string) []KeyItem {
+	return slices.DeleteFunc(ParseAll(titles), func(item KeyItem) bool {
+		if project == "" {
+			return item.HasProject()
 		}
-	}
-	return filtered
+		return !slices.Contains(item.Projects, project)
+	})
 }
 
 // EnvVarNames returns a slice of env var names from the items.

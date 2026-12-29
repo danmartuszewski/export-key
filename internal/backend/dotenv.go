@@ -58,11 +58,10 @@ func (d *Dotenv) load() error {
 		return nil
 	}
 
-	d.entries = make(map[string]string)
-
+	var parsed Dotenv
 	for _, path := range d.Paths {
 		expanded := expandPath(path)
-		if err := d.loadFile(expanded); err != nil {
+		if err := parsed.loadFile(expanded); err != nil {
 			if os.IsNotExist(err) {
 				continue
 			}
@@ -70,10 +69,11 @@ func (d *Dotenv) load() error {
 		}
 	}
 
-	if len(d.entries) == 0 {
+	if len(parsed.entries) == 0 {
 		return fmt.Errorf("no keys found in dotenv files: %v", d.Paths)
 	}
 
+	d.entries, d.order = parsed.entries, parsed.order
 	return nil
 }
 
@@ -85,6 +85,19 @@ func (d *Dotenv) loadFile(path string) error {
 	defer func() { _ = f.Close() }()
 
 	scanner := bufio.NewScanner(f)
+	if d.entries == nil {
+		// Estimate 40 bytes per entry, capping the hint for files with
+		// long values. Subsequent files can grow both collections as usual.
+		n := 0
+		if info, err := f.Stat(); err == nil && info.Size() > 0 {
+			n = int(min(info.Size()/40, 8192))
+			size := min(info.Size(), bufio.MaxScanTokenSize)
+			scanner.Buffer(make([]byte, size), bufio.MaxScanTokenSize)
+		}
+		d.entries = make(map[string]string, n)
+		d.order = make([]string, 0, n)
+	}
+
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {

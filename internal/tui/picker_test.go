@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -176,6 +177,66 @@ func TestLongListFitsTerminal(t *testing.T) {
 	}
 }
 
+func TestFirstViewBeforeWindowSize(t *testing.T) {
+	m := newModel(testItems(100), "")
+	if lines := strings.Count(m.render(), "\n"); lines != initialHeight {
+		t.Errorf("initial frame has %d lines, want %d", lines, initialHeight)
+	}
+	next, _ := m.Update(tea.WindowSizeMsg{Height: 40})
+	if out := next.(model).render(); strings.Count(out, "\n") != 40 || !strings.Contains(out, "KEY_34") {
+		t.Error("initial frame did not expand to the actual terminal size")
+	}
+}
+
+func TestFilterMatchesNormalizedProjectsAndBackspaces(t *testing.T) {
+	m := newModel(keyitem.ParseAll([]string{"ALPHA", "BETA-Web,  API", "GAMMA-web"}), "")
+	for _, r := range "wEb,api" {
+		m = pressRune(t, m, r)
+	}
+	if !slices.Equal(m.filtered, []int{1}) {
+		t.Fatalf("normalized project matches = %v, want [1]", m.filtered)
+	}
+	for range 4 {
+		m = pressKey(t, m, tea.KeyBackspace)
+	}
+	if !slices.Equal(m.filtered, []int{1, 2}) {
+		t.Fatalf("after backspace matches = %v, want [1 2]", m.filtered)
+	}
+	for range 3 {
+		m = pressKey(t, m, tea.KeyBackspace)
+	}
+	if !slices.Equal(m.filtered, []int{0, 1, 2}) {
+		t.Errorf("cleared filter matches = %v, want [0 1 2]", m.filtered)
+	}
+}
+
+func TestRowRenderingAfterSelectionAndRefresh(t *testing.T) {
+	m := newModel(keyitem.ParseAll([]string{"ONE", "TWO", "OLD-web"}), "")
+	m.render()
+	m = pressRune(t, m, ' ')
+	if out := m.render(); !strings.Contains(out, "[x]") || !strings.Contains(out, selectedEnvVarStyle.Render("TWO")) {
+		t.Error("row did not show selection or new cursor")
+	}
+	m = m.setItems(keyitem.ParseAll([]string{"ONE", "TWO", "NEW-api"}))
+	if out := m.render(); !strings.Contains(out, "NEW") || strings.Contains(out, "OLD") {
+		t.Error("stale row after refresh")
+	}
+}
+
+func TestSelectionOrderAndFilteredSelectAll(t *testing.T) {
+	m := newModel(keyitem.ParseAll([]string{"ONE", "TWO", "THREE"}), "")
+	m.selected[2], m.selected[0] = true, true
+	m = pressRune(t, m, 't')
+	enter := pressKey(t, m, tea.KeyEnter)
+	if names := keyitem.EnvVarNames(enter.result.Items); !slices.Equal(names, []string{"ONE", "THREE"}) {
+		t.Errorf("enter returned %v, want ONE THREE", names)
+	}
+	all, _ := m.Update(tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl})
+	if names := keyitem.EnvVarNames(all.(model).result.Items); !slices.Equal(names, []string{"TWO", "THREE"}) {
+		t.Errorf("ctrl+a returned %v, want TWO THREE", names)
+	}
+}
+
 func TestRefreshRemovingChosenItemIgnoresNextEnter(t *testing.T) {
 	for _, selected := range []bool{false, true} {
 		m := newModel(testItems(3), "")
@@ -191,5 +252,40 @@ func TestRefreshRemovingChosenItemIgnoresNextEnter(t *testing.T) {
 		if m = pressKey(t, m, tea.KeyEnter); !m.quitting {
 			t.Errorf("selected=%v: second enter ignored", selected)
 		}
+	}
+}
+
+func BenchmarkPickerFirstView(b *testing.B) {
+	items := testItems(10_000)
+	for b.Loop() {
+		newModel(items, "v1").View()
+	}
+}
+
+func BenchmarkPickerScroll(b *testing.B) {
+	m := newModel(testItems(10_000), "v1")
+	m.termHeight = 32
+	for b.Loop() {
+		m.cursor = (m.cursor + 1) % len(m.items)
+		m.View()
+	}
+}
+
+func BenchmarkPickerFilter(b *testing.B) {
+	items := testItems(10_000)
+	for b.Loop() {
+		m := newModel(items, "v1")
+		for _, filter := range []string{"e", "ey", "ey_", "ey_5", "ey_56", "ey_5", "ey_", "ey", "e", ""} {
+			m.filter = filter
+			m.applyFilter()
+		}
+	}
+}
+
+func BenchmarkPickerSelectAll(b *testing.B) {
+	m := newModel(testItems(10_000), "v1")
+	press := tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl}
+	for b.Loop() {
+		m.Update(press)
 	}
 }

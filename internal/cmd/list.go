@@ -1,11 +1,15 @@
 package cmd
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/danmartuszewski/export-key/internal/backend"
 	"github.com/danmartuszewski/export-key/internal/config"
 	"github.com/danmartuszewski/export-key/internal/keyitem"
@@ -40,10 +44,15 @@ func runList(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	items := keyitem.ParseAll(titles)
+	// Detect colors once. Repeating detection in tmux can spawn a process
+	// for every print.
+	profile := colorprofile.Detect(os.Stderr, os.Environ())
+	return writeList(os.Stderr, profile, keyitem.ParseAll(titles))
+}
 
+func writeList(w io.Writer, profile colorprofile.Profile, items []keyitem.KeyItem) error {
 	// Calculate column widths
-	maxNum := len(fmt.Sprintf("%d", len(items)))
+	maxNum := len(strconv.Itoa(len(items)))
 	maxEnv := 0
 	maxTitle := 0
 	for _, item := range items {
@@ -55,15 +64,14 @@ func runList(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Print everything at once: each lipgloss print detects the terminal's
-	// colors again, which is slow inside tmux.
-	var out strings.Builder
+	out := bufio.NewWriter(w)
+	styled := &colorprofile.Writer{Forward: out, Profile: profile}
 
 	// Header
 	numPad := fmt.Sprintf("%-*s", maxNum+1, "#")
 	envPad := fmt.Sprintf("%-*s", maxEnv, "ENV VAR")
 	titlePad := fmt.Sprintf("%-*s", maxTitle, "TITLE")
-	fmt.Fprintf(&out, "  %s  %s  %s  %s\n",
+	_, _ = fmt.Fprintf(styled, "  %s  %s  %s  %s\n",
 		tui.ListHeaderStyle.Render(numPad),
 		tui.ListHeaderStyle.Render(envPad),
 		tui.ListHeaderStyle.Render(titlePad),
@@ -72,41 +80,59 @@ func runList(cmd *cobra.Command, args []string) error {
 
 	// Separator
 	sep := strings.Repeat("─", maxNum+1+maxEnv+maxTitle+20)
-	fmt.Fprintf(&out, "  %s\n", tui.ListSeparatorStyle.Render(sep))
+	_, _ = fmt.Fprintf(styled, "  %s\n", tui.ListSeparatorStyle.Render(sep))
 
-	// Items
+	// The same five styles are reused for every row.
+	number := listColumn(out, profile, tui.ListNumberStyle)
+	env := listColumn(out, profile, tui.ListEnvVarStyle)
+	title := listColumn(out, profile, tui.ListTitleStyle)
+	suffix := listColumn(out, profile, tui.ListTitleSuffixStyle)
+	project := listColumn(out, profile, tui.ListProjectTagStyle)
 	for i, item := range items {
-		num := fmt.Sprintf("%-*s", maxNum+1, fmt.Sprintf("%d)", i+1))
-		env := fmt.Sprintf("%-*s", maxEnv, item.EnvVar)
-
-		// Split title: base in normal color, project suffix dimmer
-		var titleRendered string
+		_, _ = out.WriteString("  ")
+		number(strconv.Itoa(i+1)+")", maxNum+1)
+		_, _ = out.WriteString("  ")
+		env(item.EnvVar, maxEnv)
+		_, _ = out.WriteString("  ")
 		if item.HasProject() {
-			base := item.EnvVar
-			suffix := "-" + item.ProjectString()
-			padLen := maxTitle - len(item.Title)
-			pad := ""
-			if padLen > 0 {
-				pad = strings.Repeat(" ", padLen)
-			}
-			titleRendered = tui.ListTitleStyle.Render(base) + tui.ListTitleSuffixStyle.Render(suffix) + pad
+			projects := item.ProjectString()
+			title(item.EnvVar, 0)
+			suffix("-"+projects, 0)
+			_, _ = out.WriteString(strings.Repeat(" ", maxTitle-len(item.Title)+2))
+			project(projects, 0)
 		} else {
-			titleRendered = tui.ListTitleStyle.Render(fmt.Sprintf("%-*s", maxTitle, item.Title))
+			title(item.Title, maxTitle)
+			_, _ = out.WriteString("  ")
 		}
-
-		projectCol := ""
-		if item.HasProject() {
-			projectCol = tui.ListProjectTagStyle.Render(item.ProjectString())
-		}
-
-		fmt.Fprintf(&out, "  %s  %s  %s  %s\n",
-			tui.ListNumberStyle.Render(num),
-			tui.ListEnvVarStyle.Render(env),
-			titleRendered,
-			projectCol,
-		)
+		_ = out.WriteByte('\n')
 	}
 
-	_, _ = lipgloss.Fprintln(os.Stderr, out.String())
-	return nil
+	_ = out.WriteByte('\n')
+	return out.Flush()
+}
+
+// listColumn renders the formatting around a placeholder once per column,
+// including color conversion for the destination terminal.
+func listColumn(out *bufio.Writer, profile colorprofile.Profile, style lipgloss.Style) func(string, int) {
+	var cell strings.Builder
+	styled := &colorprofile.Writer{Forward: &cell, Profile: profile}
+	_, _ = styled.WriteString(style.Render("|"))
+	prefix, suffix, _ := strings.Cut(cell.String(), "|")
+	styled.Forward = out
+
+	return func(text string, width int) {
+		// Let Lip Gloss handle Unicode, tabs, line breaks and escape codes.
+		for i := 0; i < len(text); i++ {
+			if text[i] < ' ' || text[i] > '~' {
+				_, _ = styled.WriteString(style.Render(fmt.Sprintf("%-*s", width, text)))
+				return
+			}
+		}
+		_, _ = out.WriteString(prefix)
+		_, _ = out.WriteString(text)
+		if width > len(text) {
+			_, _ = out.WriteString(strings.Repeat(" ", width-len(text)))
+		}
+		_, _ = out.WriteString(suffix)
+	}
 }

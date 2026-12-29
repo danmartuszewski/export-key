@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,14 +53,14 @@ func NewOnePassword(vault, field string) *OnePassword {
 }
 
 func (op *OnePassword) ListItems() ([]string, error) {
-	if titles, fresh, ok := op.CachedItems(); ok && fresh {
+	if titles, _, ok := op.readCache(listFreshTTL); ok {
 		return titles, nil
 	}
 	return op.Refresh()
 }
 
 func (op *OnePassword) CachedItems() (titles []string, fresh, ok bool) {
-	titles, age, ok := op.readCache()
+	titles, age, ok := op.readCache(listMaxAge)
 	return titles, ok && age <= listFreshTTL, ok
 }
 
@@ -84,30 +85,47 @@ func (op *OnePassword) Refresh() ([]string, error) {
 // authorization once rather than once per key.
 func (op *OnePassword) GetSecrets(titles []string) ([]string, error) {
 	secrets := make([]string, len(titles))
-	errs := make([]error, len(titles))
-
 	start := 0
-	if len(titles) > 0 && !op.isAuthorized() {
+	if len(titles) > 0 && (len(titles) == 1 || !op.isAuthorized()) {
 		var err error
 		if secrets[0], err = op.getSecret(titles[0]); err != nil {
 			return nil, err
 		}
 		start = 1
 	}
+	if start == len(titles) {
+		return secrets, nil
+	}
 
+	// Run op once per distinct title in this batch. The CLI still resolves
+	// ambiguous names and the results are never reused across exports.
+	first := make(map[string]int, len(titles))
+	errs := make([]error, len(titles))
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, maxParallelGets)
-	for i := start; i < len(titles); i++ {
+	for i, title := range titles {
+		if _, seen := first[title]; seen {
+			continue
+		}
+		first[title] = i
+		if i < start {
+			continue
+		}
 		slots <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			secrets[i], errs[i] = op.getSecret(titles[i])
+			secrets[i], errs[i] = op.getSecret(title)
 		})
 	}
 	wg.Wait()
 
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
+	}
+	if len(first) < len(titles) {
+		for i, title := range titles {
+			secrets[i] = secrets[first[title]]
+		}
 	}
 	return secrets, nil
 }
@@ -142,16 +160,21 @@ func (op *OnePassword) fetch(item string) (string, error) {
 // parseFields extracts the value from "op item get --fields" JSON: an object
 // for a single field, an array for several, which are joined by commas.
 func parseFields(out []byte) (string, error) {
-	var fields []opField
-	if err := json.Unmarshal(out, &fields); err != nil {
+	// Don't wrap decoding errors: the message must not carry parts of a secret.
+	const parseError = "failed to parse op item get output"
+	out = bytes.TrimLeft(out, " \n\r\t")
+	if len(out) > 0 && out[0] == '{' {
 		var field opField
 		if err := json.Unmarshal(out, &field); err != nil {
-			// Don't wrap: the message must not carry parts of a secret.
-			return "", errors.New("failed to parse op item get output")
+			return "", errors.New(parseError)
 		}
-		fields = []opField{field}
+		return strings.TrimSpace(field.Value), nil
 	}
 
+	var fields []opField
+	if err := json.Unmarshal(out, &fields); err != nil {
+		return "", errors.New(parseError)
+	}
 	values := make([]string, len(fields))
 	for i, f := range fields {
 		values[i] = f.Value
@@ -236,22 +259,33 @@ func (op *OnePassword) cachePath() string {
 	return filepath.Join(dir, "export-key", "items-"+name+".json")
 }
 
-func (op *OnePassword) readCache() (titles []string, age time.Duration, ok bool) {
-	path := op.cachePath()
-	info, err := os.Stat(path)
+func (op *OnePassword) readCache(maxAge time.Duration) (titles []string, age time.Duration, ok bool) {
+	f, err := os.Open(op.cachePath())
+	if err != nil {
+		return nil, 0, false
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
 	if err != nil {
 		return nil, 0, false
 	}
 	age = time.Since(info.ModTime())
-	if age > listMaxAge {
+	if age > maxAge {
 		return nil, 0, false
 	}
 
-	data, err := os.ReadFile(path)
-	if err != nil {
+	// Read the same file we checked for freshness. Bound both capacity
+	// hints, allowing larger listings to grow as necessary.
+	var data bytes.Buffer
+	data.Grow(int(min(info.Size(), 1<<20)) + bytes.MinRead)
+	if _, err := data.ReadFrom(f); err != nil {
 		return nil, 0, false
 	}
-	if err := json.Unmarshal(data, &titles); err != nil {
+	// The cache is a JSON string array. Only use quote counts to estimate
+	// capacity, leaving validation and unescaping to the JSON decoder.
+	titles = make([]string, 0, min(bytes.Count(data.Bytes(), []byte{'"'})/2, 8192))
+	if err := json.Unmarshal(data.Bytes(), &titles); err != nil {
 		return nil, 0, false
 	}
 	return titles, age, true

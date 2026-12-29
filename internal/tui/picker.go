@@ -2,7 +2,9 @@ package tui
 
 import (
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -10,7 +12,10 @@ import (
 	"github.com/danmartuszewski/export-key/internal/keyitem"
 )
 
-const pageSize = 10
+const (
+	pageSize      = 10
+	initialHeight = 24
+)
 
 // PickerResult contains what the user selected.
 type PickerResult struct {
@@ -54,6 +59,8 @@ type model struct {
 	maxEnvLen   int
 	maxTitleLen int
 	termHeight  int
+	search      []searchText   // built on the first text filter
+	rows        map[int]string // recently rendered rows without the cursor or checkbox
 
 	refresh func() ([]keyitem.KeyItem, error)
 	// itemGone is set when a refresh removed the item under the cursor or a
@@ -83,6 +90,7 @@ func newModel(items []keyitem.KeyItem, version string) model {
 		version:     version,
 		maxEnvLen:   maxEnv,
 		maxTitleLen: maxTitle,
+		rows:        make(map[int]string),
 		selected:    make(map[int]bool),
 		result:      PickerResult{Canceled: true},
 	}
@@ -120,12 +128,14 @@ func (m model) setItems(items []keyitem.KeyItem) model {
 	next.termHeight = m.termHeight
 	next.filter = m.filter
 	// A numeric filter moves the cursor instead of narrowing the list.
-	if _, err := strconv.Atoi(m.filter); err != nil {
+	if _, err := strconv.Atoi(m.filter); m.filter != "" && err != nil {
 		next.applyFilter()
 	}
-	for i, item := range items {
-		if selected[item.Title] {
-			next.selected[i] = true
+	if len(selected) > 0 {
+		for i, item := range items {
+			if selected[item.Title] {
+				next.selected[i] = true
+			}
 		}
 	}
 	next.itemGone = m.itemGone || len(next.selected) < len(selected)
@@ -142,6 +152,19 @@ func (m model) setItems(items []keyitem.KeyItem) model {
 		next.itemGone = true
 	}
 	return next
+}
+
+// selectedItems receives unique indices in display order. When all items
+// are selected the original list is already the result.
+func (m model) selectedItems(indices []int) []keyitem.KeyItem {
+	if len(indices) == len(m.items) {
+		return m.items
+	}
+	items := make([]keyitem.KeyItem, len(indices))
+	for i, idx := range indices {
+		items[i] = m.items[idx]
+	}
+	return items
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -174,13 +197,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "enter":
 			if len(m.selected) > 0 {
 				// Multi-select: export all space-selected items
-				var items []keyitem.KeyItem
-				for i := 0; i < len(m.items); i++ {
-					if m.selected[i] {
-						items = append(items, m.items[i])
-					}
-				}
-				m.result = PickerResult{Items: items}
+				indices := slices.Sorted(maps.Keys(m.selected))
+				m.result = PickerResult{Items: m.selectedItems(indices)}
 			} else if len(m.filtered) > 0 {
 				// Single select: export cursor item
 				idx := m.filtered[m.cursor]
@@ -195,11 +213,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+a":
 			// Export all visible (filtered) items
 			if len(m.filtered) > 0 {
-				var items []keyitem.KeyItem
-				for _, idx := range m.filtered {
-					items = append(items, m.items[idx])
-				}
-				m.result = PickerResult{Items: items}
+				m.result = PickerResult{Items: m.selectedItems(m.filtered)}
 				m.quitting = true
 				return m, tea.Quit
 			}
@@ -298,11 +312,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				idx := num - 1 // user sees 1-based numbers
 				if idx >= 0 && idx < len(m.items) {
 					// Find this item's position in the filtered list
-					for i, fi := range m.filtered {
-						if fi == idx {
-							m.cursor = i
-							break
-						}
+					if i, ok := slices.BinarySearch(m.filtered, idx); ok {
+						m.cursor = i
 					}
 				}
 				return m, nil
@@ -315,22 +326,37 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+type searchText struct {
+	title, projects string
+}
+
 func (m *model) applyFilter() {
+	// The initial indices have room for every match, including after backspace.
+	m.filtered = m.filtered[:0]
 	if m.filter == "" {
-		m.filtered = make([]int, len(m.items))
 		for i := range m.items {
-			m.filtered[i] = i
+			m.filtered = append(m.filtered, i)
 		}
 		m.cursor = 0
 		return
 	}
 
+	if m.search == nil {
+		m.search = make([]searchText, len(m.items))
+		for i, item := range m.items {
+			// The title contains the env var and every individual project.
+			// Multiple projects may also match after trimming spaces and
+			// joining with commas (e.g. "web, api" becomes "web,api").
+			m.search[i].title = strings.ToLower(item.Title)
+			if len(item.Projects) > 1 {
+				m.search[i].projects = strings.ToLower(item.ProjectString())
+			}
+		}
+	}
+
 	lower := strings.ToLower(m.filter)
-	m.filtered = nil
-	for i, item := range m.items {
-		if fuzzyMatch(lower, strings.ToLower(item.Title)) ||
-			fuzzyMatch(lower, strings.ToLower(item.EnvVar)) ||
-			fuzzyMatch(lower, strings.ToLower(item.ProjectString())) {
+	for i, text := range m.search {
+		if strings.Contains(text.title, lower) || strings.Contains(text.projects, lower) {
 			m.filtered = append(m.filtered, i)
 		}
 	}
@@ -338,13 +364,6 @@ func (m *model) applyFilter() {
 	if m.cursor >= len(m.filtered) {
 		m.cursor = max(0, len(m.filtered)-1)
 	}
-}
-
-func fuzzyMatch(pattern, text string) bool {
-	if pattern == "" {
-		return true
-	}
-	return strings.Contains(text, pattern)
 }
 
 func (m model) View() tea.View {
@@ -360,10 +379,13 @@ const chromeHeight = 6
 // keeping the cursor in view.
 func (m model) visibleRange() (start, end int) {
 	n := len(m.filtered)
-	if m.termHeight == 0 {
-		return 0, n
+	height := m.termHeight
+	if height == 0 {
+		// Bubble Tea renders before delivering the initial WindowSizeMsg.
+		// Limit that first frame to a standard terminal instead of the full list.
+		height = initialHeight
 	}
-	rows := max(1, m.termHeight-chromeHeight)
+	rows := max(1, height-chromeHeight)
 	start = max(0, min(m.cursor-rows/2, n-rows))
 	return start, min(n, start+rows)
 }
@@ -402,83 +424,38 @@ func (m model) render() string {
 	}
 	b.WriteString("\n\n")
 
-	// Items
+	// Only the cursor and checkbox change on most key presses. Keep a few
+	// screens of normal rows and discard them on refresh in newModel.
 	start, end := m.visibleRange()
+	if len(m.rows) > 2*max(m.termHeight, initialHeight) {
+		clear(m.rows)
+	}
+	checked := checkStyle.Render("[x] ")
+	unchecked := uncheckStyle.Render("[ ] ")
 	for i := start; i < end; i++ {
 		idx := m.filtered[i]
-		item := m.items[idx]
 		isCursor := i == m.cursor
-		isChecked := m.selected[idx]
-
-		// Cursor
 		if isCursor {
 			b.WriteString(cursorStyle.Render(" > "))
 		} else {
 			b.WriteString("   ")
 		}
-
-		// Checkbox
-		if isChecked {
-			b.WriteString(checkStyle.Render("[x] "))
+		if m.selected[idx] {
+			b.WriteString(checked)
 		} else {
-			b.WriteString(uncheckStyle.Render("[ ] "))
+			b.WriteString(unchecked)
 		}
 
-		// Number (1-based)
-		num := fmt.Sprintf("%d)", idx+1)
 		if isCursor {
-			b.WriteString(selectedNumberStyle.Render(num))
+			b.WriteString(m.renderRow(idx, true))
 		} else {
-			b.WriteString(numberStyle.Render(num))
-		}
-		b.WriteString(" ")
-
-		// Env var name
-		envPad := fmt.Sprintf("%-*s", m.maxEnvLen, item.EnvVar)
-		if isCursor {
-			b.WriteString(selectedEnvVarStyle.Render(envPad))
-		} else {
-			b.WriteString(envVarStyle.Render(envPad))
-		}
-		b.WriteString("  ")
-
-		// Full title (dim the project suffix after the first -)
-		if item.HasProject() {
-			base := item.EnvVar
-			suffix := "-" + item.ProjectString()
-			padLen := m.maxTitleLen - len(item.Title)
-			pad := ""
-			if padLen > 0 {
-				pad = strings.Repeat(" ", padLen)
+			row, ok := m.rows[idx]
+			if !ok {
+				row = m.renderRow(idx, false)
+				m.rows[idx] = row
 			}
-			if isCursor {
-				b.WriteString(selectedTitleColumnStyle.Render(base))
-				b.WriteString(selectedTitleSuffixStyle.Render(suffix))
-				b.WriteString(pad)
-			} else {
-				b.WriteString(titleColumnStyle.Render(base))
-				b.WriteString(titleSuffixStyle.Render(suffix))
-				b.WriteString(pad)
-			}
-		} else {
-			titlePad := fmt.Sprintf("%-*s", m.maxTitleLen, item.Title)
-			if isCursor {
-				b.WriteString(selectedTitleColumnStyle.Render(titlePad))
-			} else {
-				b.WriteString(titleColumnStyle.Render(titlePad))
-			}
+			b.WriteString(row)
 		}
-
-		// Project tag
-		if item.HasProject() {
-			tag := fmt.Sprintf("  [%s]", item.ProjectString())
-			if isCursor {
-				b.WriteString(selectedProjectStyle.Render(tag))
-			} else {
-				b.WriteString(projectStyle.Render(tag))
-			}
-		}
-
 		b.WriteString("\n")
 	}
 
@@ -506,4 +483,30 @@ func (m model) render() string {
 	}
 
 	return content
+}
+
+func (m model) renderRow(idx int, isCursor bool) string {
+	item := m.items[idx]
+	number, env := numberStyle, envVarStyle
+	title, suffix, project := titleColumnStyle, titleSuffixStyle, projectStyle
+	if isCursor {
+		number, env = selectedNumberStyle, selectedEnvVarStyle
+		title, suffix, project = selectedTitleColumnStyle, selectedTitleSuffixStyle, selectedProjectStyle
+	}
+
+	var b strings.Builder
+	b.WriteString(number.Render(strconv.Itoa(idx+1) + ")"))
+	b.WriteString(" ")
+	b.WriteString(env.Render(fmt.Sprintf("%-*s", m.maxEnvLen, item.EnvVar)))
+	b.WriteString("  ")
+	if item.HasProject() {
+		projects := item.ProjectString()
+		b.WriteString(title.Render(item.EnvVar))
+		b.WriteString(suffix.Render("-" + projects))
+		b.WriteString(strings.Repeat(" ", m.maxTitleLen-len(item.Title)))
+		b.WriteString(project.Render("  [" + projects + "]"))
+	} else {
+		b.WriteString(title.Render(fmt.Sprintf("%-*s", m.maxTitleLen, item.Title)))
+	}
+	return b.String()
 }

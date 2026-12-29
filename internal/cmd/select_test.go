@@ -1,15 +1,21 @@
 package cmd
 
 import (
+	"bufio"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/danmartuszewski/export-key/internal/backend"
 	"github.com/danmartuszewski/export-key/internal/keyitem"
+	"github.com/danmartuszewski/export-key/internal/tui"
 )
 
 // fakeOp serves a vault that maps titles to values from $EK_TEST_DIR/vault,
@@ -82,7 +88,8 @@ func staleVault(t *testing.T, before, after string) *int {
 // selectOutput runs the select command and returns what it printed to stdout.
 func selectOutput(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	r, w, err := os.Pipe()
+	// A large project can fill a pipe before runSelect returns.
+	w, err := os.CreateTemp(t.TempDir(), "output")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +98,7 @@ func selectOutput(t *testing.T, args ...string) (string, error) {
 	runErr := runSelect(selectCmd, args)
 	os.Stdout = stdout
 	_ = w.Close()
-	out, err := io.ReadAll(r)
+	out, err := os.ReadFile(w.Name())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +146,7 @@ func TestSelectDeletedKeyFails(t *testing.T) {
 func TestSelectAsksWhenPlainKeyWasAdded(t *testing.T) {
 	staleVault(t, "FOO-app v1\n", "FOO-app v1\nFOO v2\n")
 	b := backend.NewOnePassword("CLI", "credential")
-	items, stale, err := loadItems(b)
+	items, stale, err := loadTitles(b)
 	if err != nil || !stale {
 		t.Fatalf("stale=%v err=%v, want a stale listing", stale, err)
 	}
@@ -150,7 +157,7 @@ func TestSelectAsksWhenPlainKeyWasAdded(t *testing.T) {
 }
 
 func TestPickReason(t *testing.T) {
-	items := keyitem.ParseAll([]string{"FOO-a", "FOO-b", "BAR"})
+	items := []string{"FOO-a", "FOO-b", "BAR"}
 	for _, tt := range []struct {
 		args []string
 		want string
@@ -162,5 +169,167 @@ func TestPickReason(t *testing.T) {
 		if got := pickReason(items, tt.args); !strings.Contains(got, tt.want) {
 			t.Errorf("pickReason(%v) = %q, want it to contain %q", tt.args, got, tt.want)
 		}
+	}
+}
+
+func TestMatchTitles(t *testing.T) {
+	long := strings.Repeat("X", 200) + "-Web,API"
+	titles := []string{"FOO", "FOO-app", "KEY-ŻÓŁĆ", long, "BAR-web"}
+	for _, tt := range []struct {
+		query string
+		want  []string
+	}{
+		{"1", []string{"FOO"}},
+		{"5", []string{"BAR-web"}},
+		{"FOo", []string{"FOO", "FOO-app"}},
+		{"WeB", []string{long, "BAR-web"}},
+		{"y-żóŁ", []string{"KEY-ŻÓŁĆ"}},
+		{"missing", nil},
+		{"", titles},
+	} {
+		got, err := match(titles, tt.query)
+		if err != nil || !slices.Equal(got, tt.want) {
+			t.Errorf("match(%q) = %q, %v, want %q", tt.query, got, err, tt.want)
+		}
+	}
+	for _, query := range []string{"0", "-1", "6"} {
+		if _, err := match(titles, query); err == nil {
+			t.Errorf("match(%q) should report an invalid number", query)
+		}
+	}
+}
+
+func TestProjectExportSkipsInvalidNames(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "keys")
+	value := strings.Repeat("x", 35_000)
+	write(t, path, "9BAD-app=skip\nONE-app="+value+"\nTWO-invalid=other\nNOT VALID-app=skip\nTHREE-app,web=last"+value+"\n", 0600)
+	t.Setenv("HOME", dir)
+	t.Setenv("EK_BACKEND", "dotenv")
+	t.Setenv("EK_DOTENV_PATHS", path)
+	got, err := selectOutput(t, ".app")
+	if want := "export ONE='" + value + "'\nexport THREE='last" + value + "'\n"; err != nil || got != want {
+		t.Fatalf("unexpected project output (%d bytes), error %v", len(got), err)
+	}
+}
+
+func TestProjectFetchErrorWritesNothing(t *testing.T) {
+	staleVault(t, "ONE-app first\n", "ONE-app first\nTWO-app second\n")
+	if err := refreshCmd.RunE(refreshCmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	// The second item disappears between listing and fetching.
+	write(t, filepath.Join(os.Getenv("EK_TEST_DIR"), "vault"), "ONE-app first\n", 0600)
+	if got, err := selectOutput(t, ".app"); err == nil || got != "" {
+		t.Fatalf("got output %q, error %v, want only an error", got, err)
+	}
+}
+
+func TestListTable(t *testing.T) {
+	items := keyitem.ParseAll([]string{"KEY-app", "DEMO", "ABC-web, api"})
+	var out strings.Builder
+	if err := writeList(&out, colorprofile.NoTTY, items); err != nil {
+		t.Fatal(err)
+	}
+	want := "  #   ENV VAR  TITLE         PROJECT\n" +
+		"  " + strings.Repeat("─", 38) + "\n" +
+		"  1)  KEY   KEY-app        app \n" +
+		"  2)  DEMO  DEMO          \n" +
+		"  3)  ABC   ABC-web,api   web,api \n\n"
+	if got := out.String(); got != want {
+		t.Errorf("table = %q, want %q", got, want)
+	}
+}
+
+func TestListReportsWriteFailure(t *testing.T) {
+	reader, writer := io.Pipe()
+	_ = reader.Close()
+	defer func() { _ = writer.Close() }()
+	if err := writeList(writer, colorprofile.NoTTY, nil); err != io.ErrClosedPipe {
+		t.Errorf("writeList returned %v, want %v", err, io.ErrClosedPipe)
+	}
+}
+
+func TestListColumnMatchesLipGloss(t *testing.T) {
+	profiles := []colorprofile.Profile{
+		colorprofile.NoTTY, colorprofile.ASCII, colorprofile.ANSI, colorprofile.ANSI256, colorprofile.TrueColor,
+	}
+	styles := []lipgloss.Style{
+		tui.ListNumberStyle, tui.ListEnvVarStyle, tui.ListTitleStyle, tui.ListTitleSuffixStyle, tui.ListProjectTagStyle,
+	}
+	for _, profile := range profiles {
+		for _, style := range styles {
+			var got, want strings.Builder
+			out := bufio.NewWriter(&got)
+			column := listColumn(out, profile, style)
+			reference := &colorprofile.Writer{Forward: &want, Profile: profile}
+			for _, text := range []string{"", "1)", "API_KEY", "-web,api", "a|b", "café", "A\tB", "A\nB", "\x1b[31mred\x1b[m"} {
+				for _, width := range []int{0, 8} {
+					column(text, width)
+					_, _ = reference.WriteString(style.Render(fmt.Sprintf("%-*s", width, text)))
+				}
+			}
+			if err := out.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			if got.String() != want.String() {
+				t.Errorf("%s column = %q, want %q", profile, got.String(), want.String())
+			}
+		}
+	}
+}
+
+// Exercise the full command, including the cost of loading a fresh backend
+// and writing the result. Use synthetic data and no personal configuration.
+func benchmarkCLI(b *testing.B, count int) {
+	b.Helper()
+	dir := b.TempDir()
+	path := filepath.Join(dir, "keys")
+	var data strings.Builder
+	tags := []string{"", "-proj", "-web,proj", "-api", "-prod"}
+	for i := 1; i <= count; i++ {
+		fmt.Fprintf(&data, "DEMO_TOKEN_%05d%s=dummy-value-%05d\n", i, tags[i%len(tags)], i)
+	}
+	if err := os.WriteFile(path, []byte(data.String()), 0600); err != nil {
+		b.Fatal(err)
+	}
+	b.Setenv("HOME", dir)
+	b.Setenv("EK_BACKEND", "dotenv")
+	b.Setenv("EK_DOTENV_PATHS", path)
+	b.Setenv("CLICOLOR_FORCE", "")
+	b.Setenv("TTY_FORCE", "")
+
+	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		b.Fatal(err)
+	}
+	stdout, stderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = devNull, devNull
+	b.Cleanup(func() {
+		os.Stdout, os.Stderr = stdout, stderr
+		_ = devNull.Close()
+	})
+	b.ReportAllocs()
+}
+
+func BenchmarkList(b *testing.B) {
+	benchmarkCLI(b, 1000)
+	for b.Loop() {
+		if err := runList(listCmd, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkSelect(b *testing.B) {
+	for _, query := range []string{"1", "token_00003", ".proj"} {
+		b.Run(query, func(b *testing.B) {
+			benchmarkCLI(b, 1000)
+			for b.Loop() {
+				if err := runSelect(selectCmd, []string{query}); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
