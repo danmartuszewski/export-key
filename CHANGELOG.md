@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1](https://github.com/danmartuszewski/export-key/compare/v1.2.0...v1.2.1) (2026-12-29)
+
+
+### Performance Improvements
+
+* sped up key listing, selection and export ([c1ea702](https://github.com/danmartuszewski/export-key/commit/c1ea702d8adaa30956cec7451910b49b078e843d))
+
 ## [1.2.0](https://github.com/danmartuszewski/export-key/compare/v1.1.0...v1.2.0) (2026-12-22)
 
 
